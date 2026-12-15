@@ -1,0 +1,139 @@
+name: tests
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+      - name: Install locked dependencies
+        run: uv sync --locked --extra all
+      - name: Ruff (pyflakes + zero-exemption McCabe C901 <= 20)
+        run: uv run --locked --extra all ruff check .
+      - name: Vulture dead-code check
+        run: uv run --locked --extra all vulture robocollect scripts --min-confidence 80
+      - name: Clean-room compliance scan
+        run: uv run --locked python scripts/check_clean_room.py
+
+  frontend-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Set up Python 3.12 and backend
+        run: |
+          uv python install 3.12
+          uv sync --locked --extra web
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Typecheck, Knip dead-code, Vitest coverage (>=70%), dual builds
+        working-directory: frontend
+        run: |
+          npx tsc --noEmit
+          npm run check:dead
+          npm run test:coverage
+          npm run build
+          npm run build:pages
+      - name: Sync frontend bundle into robocollect/_frontend_dist
+        run: |
+          cd frontend && npm run build && cd ..
+          uv run --locked python scripts/sync_frontend_dist.py
+      - name: Install Chromium for live-backend E2E
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Run zero-mock Playwright E2E against live FastAPI backend
+        env:
+          ROBOCOLLECT_LIVE_BACKEND_URL: http://127.0.0.1:18764
+        run: |
+          export LIVE_DIR="$(mktemp -d)"
+          uv run --locked --extra web robocollect serve --output-dir "$LIVE_DIR" --port 18764 --no-browser >/tmp/robocollect-live.log 2>&1 &
+          LIVE_PID=$!
+          trap "kill $LIVE_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:18764/api/health >/dev/null; then
+              break
+            fi
+            sleep 0.25
+          done
+          curl -sf http://127.0.0.1:18764/api/health >/dev/null || { cat /tmp/robocollect-live.log; exit 1; }
+          cd frontend
+          npm run test:e2e
+
+  python-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+      - name: Install locked dependencies
+        run: uv sync --locked --extra all
+      - name: Run pytest with >=80% coverage gate
+        run: uv run --locked --extra all python -m pytest -q --cov=robocollect --cov-report=term-missing --cov-fail-under=80
+      - name: Verify all 6 deterministic chaos scenarios
+        run: uv run --locked --extra all robocollect verify-chaos --json
+      - name: Run quick steady-state benchmark gate
+        run: uv run --locked --extra all robocollect bench --quick
+
+  cli-only-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Set up Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+      - name: Install core CLI-only dependencies (no [web], [camera], [sim])
+        run: uv sync --locked --no-dev --python ${{ matrix.python-version }}
+      - name: Verify core CLI works with zero heavy extras
+        run: |
+          uv run --locked --no-dev --no-sync python -c "
+          import importlib.util
+          assert importlib.util.find_spec('fastapi') is None
+          assert importlib.util.find_spec('cv2') is None
+          assert importlib.util.find_spec('gymnasium') is None
+          "
+          uv run --locked --no-dev --no-sync robocollect doctor --json
+          uv run --locked --no-dev --no-sync robocollect verify-chaos --json
