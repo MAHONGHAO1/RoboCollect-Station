@@ -136,6 +136,7 @@ jobs:
           assert importlib.util.find_spec('fastapi') is None
           assert importlib.util.find_spec('cv2') is None
           assert importlib.util.find_spec('gymnasium') is None
+          assert importlib.util.find_spec('mcp') is None
           "
           uv run --locked --no-dev --no-sync robocollect doctor --json
           uv run --locked --no-dev --no-sync robocollect verify-chaos --json

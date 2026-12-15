@@ -1,4 +1,4 @@
-# RoboCollect Station · 具身智能边缘稳态数采工作台（v0.2.0）
+# RoboCollect Station · 具身智能边缘稳态数采工作台（v0.3.0）
 
 [English README](README.md) ｜ [架构说明书](docs/ARCHITECTURE.md) ｜ [质量红线契约](CONSTRAINTS.md) ｜ 与自研 [RoboData Workbench](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform) 组成上下游工具链
 
@@ -65,6 +65,32 @@ robocollect serve
 
 ---
 
+## AI Agent 接入（MCP Server，`v0.3.0`）
+
+安装可选 `[mcp]` 插件后，可直接接入 Claude Desktop、Cursor、Antigravity 等任意 MCP 客户端（默认 `stdio` 进程内直调；加 `--attach http://127.0.0.1:8764` 可实时驱动已打开的浏览器驾驶舱）：
+
+```bash
+pip install "robocollect-station[mcp]"
+robocollect mcp
+# 或实时联动正在运行的浏览器驾驶舱：
+robocollect mcp --attach http://127.0.0.1:8764
+```
+
+MCP 客户端配置示例（与 `robodata mcp` 双挂串联采集 → 质检）：
+
+```json
+{
+  "mcpServers": {
+    "robocollect": { "command": "robocollect", "args": ["mcp"] },
+    "robodata": { "command": "robodata", "args": ["mcp"] }
+  }
+}
+```
+
+暴露 8 个强类型领域工具（含 `ToolAnnotations` 读写标注；`kill_writer` / `discard_last` 强制 `confirm=true` 二次确认）与 2 个开箱 Prompt 模板：`get_session_status`、`list_capabilities`、`configure_session`、`run_preflight`、`record_episode`、`chaos_control`、`recover_or_discard`、`run_verification`。
+
+---
+
 ## 分层可选依赖
 
 核心 CLI 仅依赖 `numpy`、`pyarrow`、`av`、`pillow`、`psutil`，不强绑重型可视化或物理引擎：
@@ -74,6 +100,7 @@ pip install robocollect-station                 # 纯核心 CLI + 合成双臂 +
 pip install "robocollect-station[web]"          # FastAPI + React/uPlot 边缘驾驶舱
 pip install "robocollect-station[web,camera]"   # + 本机 USB/笔记本摄像头适配器
 pip install "robocollect-station[web,sim]"      # + Gymnasium MuJoCo (Reacher-v5 / Pusher-v5) 物理仿真适配器
+pip install "robocollect-station[mcp]"          # + 官方 MCP Server (stdio / --attach 实时联动驾驶舱)
 ```
 
 ---

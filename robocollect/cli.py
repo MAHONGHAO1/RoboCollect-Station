@@ -39,6 +39,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         "web_extra_installed": importlib.util.find_spec("fastapi") is not None,
         "camera_extra_installed": importlib.util.find_spec("cv2") is not None,
         "sim_extra_installed": sim_extra_installed(),
+        "mcp_extra_installed": importlib.util.find_spec("mcp") is not None,
         "robodata_cli_path": robodata_cli or "",
         "adapters": adapters,
         "sinks": list_sinks(),
@@ -113,6 +114,24 @@ def _cmd_check_robodata(args: argparse.Namespace) -> int:
         return 2
     cmd = [exe, "check", "--data-root", str(args.data_root), "--fail-on-incomplete"]
     return int(subprocess.run(cmd, check=False).returncode)
+
+
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    if importlib.util.find_spec("mcp") is None:
+        print("Install mcp extra: pip install 'robocollect-station[mcp]'", file=sys.stderr)
+        return 2
+    from .mcp_server import run_mcp_server
+
+    return run_mcp_server(
+        output_dir=args.output_dir,
+        adapter_id=args.adapter,
+        env_id=args.env_id,
+        sink_id=args.sink,
+        fps=int(args.fps),
+        width=int(args.width),
+        height=int(args.height),
+        attach_url=args.attach,
+    )
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:
@@ -196,6 +215,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_srv.add_argument("--port", type=int, default=DEFAULT_PORT)
     p_srv.add_argument("--no-browser", action="store_true")
     p_srv.set_defaults(handler=_cmd_serve)
+
+    p_mcp = sub.add_parser("mcp", help="Run RoboCollect Station MCP server over stdio")
+    p_mcp.add_argument(
+        "--output-dir", type=Path, default=Path.home() / ".cache" / "robocollect" / "mcp_session"
+    )
+    p_mcp.add_argument("--adapter", default="synthetic")
+    p_mcp.add_argument("--env-id", default=None)
+    p_mcp.add_argument("--sink", default="lerobot_v21")
+    p_mcp.add_argument("--fps", type=int, default=30)
+    p_mcp.add_argument("--width", type=int, default=320)
+    p_mcp.add_argument("--height", type=int, default=240)
+    p_mcp.add_argument(
+        "--attach",
+        default=None,
+        help="Optional loopback URL of a running `robocollect serve` (e.g. http://127.0.0.1:8764)",
+    )
+    p_mcp.set_defaults(handler=_cmd_mcp)
     return parser
 
 

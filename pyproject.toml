@@ -1,6 +1,6 @@
 [project]
 name = "robocollect-station"
-version = "0.2.0"
+version = "0.3.0"
 description = "Process-isolated, bounded-memory embodied AI edge data collector with chaos fault injection and native LeRobot v2.1 output for RoboData Workbench"
 readme = "README.md"
 license = "MIT"
@@ -13,6 +13,7 @@ keywords = [
   "data-collection",
   "edge-reliability",
   "teleoperation",
+  "mcp",
 ]
 classifiers = [
   "Development Status :: 4 - Beta",
@@ -49,10 +50,14 @@ camera = [
 sim = [
   "gymnasium[mujoco]>=1.0,<2",
 ]
+mcp = [
+  "mcp>=1.9,<2",
+]
 all = [
   "fastapi>=0.115,<1",
   "uvicorn[standard]>=0.34,<1",
   "opencv-python-headless>=4.10,<5",
+  "mcp>=1.9,<2",
 ]
 
 [dependency-groups]

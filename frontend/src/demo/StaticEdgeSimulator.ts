@@ -115,7 +115,7 @@ export class StaticEdgeSimulator {
 
   snapshot(): SessionSnapshot {
     return {
-      app_version: '0.2.0-pages',
+      app_version: '0.3.0-pages',
       state: this.state,
       output_dir: '~/robocollect_demo_session (Static Browser Simulation)',
       task_prompt: this.taskPrompt,

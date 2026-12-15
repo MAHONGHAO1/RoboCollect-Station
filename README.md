@@ -1,4 +1,4 @@
-# RoboCollect Station (v0.2.0)
+# RoboCollect Station (v0.3.0)
 
 [中文文档](README.zh-CN.md) | [Architecture Guide](docs/ARCHITECTURE.md) | [Quality Contract](CONSTRAINTS.md) | Upstream sister tool to [RoboData Workbench](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform)
 
@@ -65,6 +65,30 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and runnable tested examples in
 
 ---
 
+## AI Agent Integration (MCP Server, `v0.3.0`)
+
+Install the optional `[mcp]` extra to connect Claude Desktop, Cursor, or Antigravity via stdio (or attach live to a running browser cockpit with `--attach http://127.0.0.1:8764`):
+
+```bash
+pip install "robocollect-station[mcp]"
+robocollect mcp
+# Or drive a live browser cockpit in real time:
+robocollect mcp --attach http://127.0.0.1:8764
+```
+
+```json
+{
+  "mcpServers": {
+    "robocollect": { "command": "robocollect", "args": ["mcp"] },
+    "robodata": { "command": "robodata", "args": ["mcp"] }
+  }
+}
+```
+
+Exposes 8 typed domain tools with MCP `ToolAnnotations` (`kill_writer` and `discard_last` require explicit `confirm=True`) plus 2 built-in workflow prompts: `get_session_status`, `list_capabilities`, `configure_session`, `run_preflight`, `record_episode`, `chaos_control`, `recover_or_discard`, and `run_verification`.
+
+---
+
 ## Optional Hardware & Physics Extras
 
 Core CLI requires only `numpy`, `pyarrow`, `av`, `pillow`, and `psutil`:
@@ -74,6 +98,7 @@ pip install robocollect-station                 # Core CLI, synthetic rig, verif
 pip install "robocollect-station[web]"          # FastAPI + React/uPlot Edge Cockpit UI
 pip install "robocollect-station[web,camera]"   # + Local USB/laptop webcam adapter
 pip install "robocollect-station[web,sim]"      # + Gymnasium MuJoCo Reacher-v5 / Pusher-v5 adapter
+pip install "robocollect-station[mcp]"          # + Official MCP Server (stdio & --attach live proxy)
 ```
 
 ---

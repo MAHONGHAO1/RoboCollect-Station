@@ -4,14 +4,54 @@ from __future__ import annotations
 
 import contextlib
 import multiprocessing as mp
+import os
 import queue
+import sys
+import threading
 import time
+from collections.abc import Iterator
 from typing import Any
 
 import numpy as np
 
 from ..sinks.protocol import SinkJobConfig
 from .writer_process import writer_process_main
+
+_WIN_SPAWN_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _detached_stdio_for_spawn() -> Iterator[None]:
+    """Detach Windows stdin/stdout pipe handles around Process.start() to avoid pipe deadlocks.
+
+    When running inside an MCP stdio server, a background reader blocks on ReadFile(stdin).
+    On Windows, inheriting that synchronous pipe handle causes spawned CPython children to
+    deadlock during stdio init and risks corrupting JSON-RPC stdout with C-library output.
+    """
+    if sys.platform != "win32":
+        yield
+        return
+    import ctypes
+    import msvcrt
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.GetStdHandle.argtypes = [ctypes.c_uint32]
+    k32.GetStdHandle.restype = ctypes.c_void_p
+    k32.SetStdHandle.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+    k32.SetStdHandle.restype = ctypes.c_int
+
+    std_in, std_out = 0xFFFFFFF6, 0xFFFFFFF5
+    with _WIN_SPAWN_LOCK:
+        old_in = k32.GetStdHandle(std_in)
+        old_out = k32.GetStdHandle(std_out)
+        with open(os.devnull, "rb") as din, open(os.devnull, "wb") as dout:
+            k32.SetStdHandle(std_in, msvcrt.get_osfhandle(din.fileno()))
+            k32.SetStdHandle(std_out, msvcrt.get_osfhandle(dout.fileno()))
+            try:
+                yield
+            finally:
+                k32.SetStdHandle(std_in, old_in)
+                k32.SetStdHandle(std_out, old_out)
 
 
 class IsolatedWriterHandle:
@@ -44,7 +84,8 @@ class IsolatedWriterHandle:
         self._closed: bool = False
 
     def start(self, *, ready_timeout_s: float = 10.0) -> int:
-        self._process.start()
+        with _detached_stdio_for_spawn():
+            self._process.start()
         deadline = time.monotonic() + ready_timeout_s
         while time.monotonic() < deadline and self._process.is_alive():
             try:
