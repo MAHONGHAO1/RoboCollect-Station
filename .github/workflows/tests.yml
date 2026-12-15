@@ -110,7 +110,7 @@ jobs:
         run: uv sync --locked --extra all --extra sim
       - name: Run pytest with >=85% coverage gate
         env:
-          MUJOCO_GL: ${{ runner.os == 'Linux' && 'osmesa' || '' }}
+          MUJOCO_GL: ${{ runner.os == 'Linux' && 'osmesa' || 'glfw' }}
           ROBOCOLLECT_OFFLINE_SIM: "1"
         run: uv run --locked --extra all --extra sim python -m pytest -q --cov=robocollect --cov-report=term-missing --cov-fail-under=85
       - name: Verify all 6 deterministic chaos scenarios
