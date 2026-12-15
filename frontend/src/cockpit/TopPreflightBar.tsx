@@ -15,6 +15,7 @@ interface TopPreflightBarProps {
   onToggleTheme: () => void;
   onToggleLang: () => void;
   onSelectAdapter: (adapterId: string) => void;
+  onSelectEnv: (envId: string) => void;
   onRunPreflight: () => void;
 }
 
@@ -31,11 +32,13 @@ export function TopPreflightBar({
   onToggleTheme,
   onToggleLang,
   onSelectAdapter,
+  onSelectEnv,
   onRunPreflight,
 }: TopPreflightBarProps) {
   const badge = stateBadgeStyle(state);
   const canSwitch = state === 'IDLE' || state === 'ARMED';
   const pfPassed = preflight?.passed ?? false;
+  const envOptions = adapter.env_options || [];
 
   return (
     <header
@@ -89,6 +92,7 @@ export function TopPreflightBar({
 
       <div className="flex flex-wrap items-center gap-2">
         <select
+          data-testid="adapter-select"
           aria-label={pickText(lang, '选择硬件适配器', 'Select Hardware Adapter')}
           value={adapter.adapter_id}
           disabled={!canSwitch || busy}
@@ -106,6 +110,28 @@ export function TopPreflightBar({
             </option>
           ))}
         </select>
+
+        {envOptions.length > 0 && (
+          <select
+            data-testid="sim-env-select"
+            aria-label={pickText(lang, '选择仿真环境', 'Select Physics Env')}
+            value={adapter.active_env || envOptions[0]}
+            disabled={!canSwitch || busy}
+            onChange={(e) => onSelectEnv(e.target.value)}
+            className="text-xs rounded-lg border px-2 py-1.5 outline-none mono"
+            style={{
+              background: 'var(--bg-canvas)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--fg-primary)',
+            }}
+          >
+            {envOptions.map((envId) => (
+              <option key={envId} value={envId}>
+                {envId}
+              </option>
+            ))}
+          </select>
+        )}
 
         <button
           type="button"

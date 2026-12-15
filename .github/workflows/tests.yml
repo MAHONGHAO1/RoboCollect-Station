@@ -25,8 +25,10 @@ jobs:
         run: uv python install 3.12
       - name: Install locked dependencies
         run: uv sync --locked --extra all
-      - name: Ruff (pyflakes + zero-exemption McCabe C901 <= 20)
+      - name: Ruff (strict rules + zero-exemption McCabe C901 <= 10)
         run: uv run --locked --extra all ruff check .
+      - name: Mypy strict type check
+        run: uv run --locked --extra all mypy robocollect scripts examples
       - name: Vulture dead-code check
         run: uv run --locked --extra all vulture robocollect scripts --min-confidence 80
       - name: Clean-room compliance scan
@@ -53,7 +55,7 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
-      - name: Typecheck, Knip dead-code, Vitest coverage (>=70%), dual builds
+      - name: Typecheck, Knip dead-code, Vitest coverage (>=80%), dual builds
         working-directory: frontend
         run: |
           npx tsc --noEmit
@@ -103,8 +105,8 @@ jobs:
         run: uv python install 3.12
       - name: Install locked dependencies
         run: uv sync --locked --extra all
-      - name: Run pytest with >=80% coverage gate
-        run: uv run --locked --extra all python -m pytest -q --cov=robocollect --cov-report=term-missing --cov-fail-under=80
+      - name: Run pytest with >=85% coverage gate
+        run: uv run --locked --extra all python -m pytest -q --cov=robocollect --cov-report=term-missing --cov-fail-under=85
       - name: Verify all 6 deterministic chaos scenarios
         run: uv run --locked --extra all robocollect verify-chaos --json
       - name: Run quick steady-state benchmark gate

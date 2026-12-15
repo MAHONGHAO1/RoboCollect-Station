@@ -1,13 +1,30 @@
-"""Central adapter discovery and factory registry."""
+"""Pluggable HardwareAdapter registry with importlib.metadata entry_points discovery."""
 
 from __future__ import annotations
 
+import importlib.metadata
 import importlib.util
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from .protocol import AdapterInfo, HardwareAdapter
 from .synthetic import SyntheticRigAdapter
 from .webcam import WebcamAdapter
+
+ADAPTER_ENTRY_POINT_GROUP = "robocollect.adapters"
+
+AdapterFactory = Callable[..., HardwareAdapter]
+AdapterInfoFactory = Callable[[int, int, int], AdapterInfo]
+
+
+@dataclass(frozen=True)
+class AdapterRegistration:
+    """Registered adapter factory and static descriptor provider."""
+
+    adapter_id: str
+    factory: AdapterFactory
+    descriptor: AdapterInfoFactory
 
 
 def sim_extra_installed() -> bool:
@@ -18,36 +35,122 @@ def sim_extra_installed() -> bool:
     )
 
 
-def list_adapters(*, fps: int = 30, width: int = 640, height: int = 480) -> list[AdapterInfo]:
-    """Return static descriptors for all built-in and optional adapters."""
-    items: list[AdapterInfo] = [
-        SyntheticRigAdapter(fps=fps, width=width, height=height).info(),
-        WebcamAdapter(fps=fps, width=width, height=height).info(),
-    ]
+def _sim_descriptor(fps: int, width: int, height: int) -> AdapterInfo:
     if sim_extra_installed():
         from .gymnasium_sim import GymnasiumSimAdapter
 
-        items.append(GymnasiumSimAdapter(fps=fps, width=width, height=height).info())
-    else:
-        items.append(
-            AdapterInfo(
-                adapter_id="gymnasium_sim",
-                label="Gymnasium MuJoCo Sim ([sim])",
-                robot_type="mujoco_reacher_v5",
-                fps=fps,
-                state_dim=10,
-                action_dim=2,
-                joint_names=tuple(f"obs_{i}" for i in range(10)),
-                cameras=(),
-                mode="physics_sim",
-                available=False,
-                unavailable_reason=(
-                    "Optional [sim] extra not installed "
-                    "(pip install 'robocollect-station[sim]')"
-                ),
-            )
+        return GymnasiumSimAdapter(fps=fps, width=width, height=height).info()
+    return AdapterInfo(
+        adapter_id="gymnasium_sim",
+        label="Gymnasium MuJoCo Sim ([sim])",
+        robot_type="mujoco_reacher_v5",
+        fps=fps,
+        state_dim=10,
+        action_dim=2,
+        joint_names=tuple(f"sim_obs_{i}" for i in range(10)),
+        cameras=(),
+        mode="physics_sim",
+        available=False,
+        unavailable_reason=(
+            "Optional [sim] extra not installed (pip install 'robocollect-station[sim]')"
+        ),
+        env_options=("Reacher-v5", "Pusher-v5"),
+        active_env="Reacher-v5",
+    )
+
+
+def _sim_factory(
+    *, fps: int = 30, width: int = 640, height: int = 480, options: dict[str, Any] | None = None
+) -> HardwareAdapter:
+    if not sim_extra_installed():
+        raise RuntimeError(
+            "Optional [sim] extra is not installed. Run: pip install 'robocollect-station[sim]'"
         )
-    return items
+    from .gymnasium_sim import GymnasiumSimAdapter
+
+    opts = options or {}
+    return GymnasiumSimAdapter(
+        env_id=str(opts.get("env_id", "Reacher-v5")),
+        fps=fps,
+        width=width,
+        height=height,
+    )
+
+
+class AdapterRegistry:
+    """Extensible registry decoupling core engine from concrete hardware drivers."""
+
+    def __init__(self) -> None:
+        self._items: dict[str, AdapterRegistration] = {}
+        self._entry_points_loaded = False
+        self._register_builtins()
+
+    def _register_builtins(self) -> None:
+        self.register(
+            "synthetic",
+            lambda *, fps=30, width=640, height=480, options=None: SyntheticRigAdapter(
+                fps=fps, width=width, height=height, seed=int((options or {}).get("seed", 42))
+            ),
+            lambda fps, w, h: SyntheticRigAdapter(fps=fps, width=w, height=h).info(),
+        )
+        self.register(
+            "webcam",
+            lambda *, fps=30, width=640, height=480, options=None: WebcamAdapter(
+                device_index=int((options or {}).get("device_index", 0)),
+                fps=fps,
+                width=width,
+                height=height,
+            ),
+            lambda fps, w, h: WebcamAdapter(fps=fps, width=w, height=h).info(),
+        )
+        self.register("gymnasium_sim", _sim_factory, _sim_descriptor)
+
+    def _discover_entry_points(self) -> None:
+        if self._entry_points_loaded:
+            return
+        self._entry_points_loaded = True
+        for ep in importlib.metadata.entry_points(group=ADAPTER_ENTRY_POINT_GROUP):
+            registrar = ep.load()
+            if callable(registrar):
+                registrar(self)
+
+    def register(
+        self,
+        adapter_id: str,
+        factory: AdapterFactory,
+        descriptor: AdapterInfoFactory,
+    ) -> None:
+        self._items[adapter_id] = AdapterRegistration(adapter_id, factory, descriptor)
+
+    def unregister(self, adapter_id: str) -> None:
+        self._items.pop(adapter_id, None)
+
+    def list_all(self, *, fps: int = 30, width: int = 640, height: int = 480) -> list[AdapterInfo]:
+        self._discover_entry_points()
+        return [reg.descriptor(fps, width, height) for reg in self._items.values()]
+
+    def create(
+        self,
+        adapter_id: str,
+        *,
+        fps: int = 30,
+        width: int = 640,
+        height: int = 480,
+        options: dict[str, Any] | None = None,
+    ) -> HardwareAdapter:
+        self._discover_entry_points()
+        reg = self._items.get(adapter_id)
+        if reg is None:
+            raise ValueError(f"Unknown adapter_id: {adapter_id!r}")
+        return reg.factory(fps=fps, width=width, height=height, options=options)
+
+
+ADAPTER_REGISTRY = AdapterRegistry()
+
+
+def list_adapters(*, fps: int = 30, width: int = 640, height: int = 480) -> list[AdapterInfo]:
+    """List descriptors for all registered adapters."""
+    return ADAPTER_REGISTRY.list_all(fps=fps, width=width, height=height)
 
 
 def create_adapter(
@@ -58,33 +161,7 @@ def create_adapter(
     height: int = 480,
     options: dict[str, Any] | None = None,
 ) -> HardwareAdapter:
-    """Instantiate a HardwareAdapter by registered id."""
-    opts = options or {}
-    if adapter_id == "synthetic":
-        return SyntheticRigAdapter(
-            fps=fps,
-            width=width,
-            height=height,
-            seed=int(opts.get("seed", 42)),
-        )
-    if adapter_id == "webcam":
-        return WebcamAdapter(
-            device_index=int(opts.get("device_index", 0)),
-            fps=fps,
-            width=width,
-            height=height,
-        )
-    if adapter_id == "gymnasium_sim":
-        if not sim_extra_installed():
-            raise RuntimeError(
-                "Optional [sim] extra is not installed. Run: pip install 'robocollect-station[sim]'"
-            )
-        from .gymnasium_sim import GymnasiumSimAdapter
-
-        return GymnasiumSimAdapter(
-            env_id=str(opts.get("env_id", "Reacher-v5")),
-            fps=fps,
-            width=width,
-            height=height,
-        )
-    raise ValueError(f"Unknown adapter_id: {adapter_id!r}")
+    """Instantiate a registered HardwareAdapter by id."""
+    return ADAPTER_REGISTRY.create(
+        adapter_id, fps=fps, width=width, height=height, options=options
+    )

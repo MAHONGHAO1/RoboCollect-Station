@@ -1,59 +1,21 @@
-"""Controllable chaos fault injection config and deterministic 6-scenario verification suite."""
+"""Deterministic 6-scenario chaos regression suite (C1-C6) for CLI and CI verification."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from pathlib import Path
 import tempfile
 import time
+from pathlib import Path
 from typing import Any
 
+import pyarrow.parquet as pq
 
-@dataclass
-class ChaosConfig:
-    """Hot-toggleable edge fault injection flags for live demos and CI verification."""
-
-    c1_camera_drop_s: float = 0.0
-    c2_slow_disk_ms: float = 0.0
-    c3_kill_writer_after_frames: int = 0
-    c4_preflight_disk_low: bool = False
-    c4_preflight_encoder_fail: bool = False
-    c5_timestamp_spike: bool = False
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "c1_camera_drop_s": self.c1_camera_drop_s,
-            "c2_slow_disk_ms": self.c2_slow_disk_ms,
-            "c3_kill_writer_after_frames": self.c3_kill_writer_after_frames,
-            "c4_preflight_disk_low": self.c4_preflight_disk_low,
-            "c4_preflight_encoder_fail": self.c4_preflight_encoder_fail,
-            "c5_timestamp_spike": self.c5_timestamp_spike,
-        }
-
-    def update(self, patch: dict[str, Any]) -> None:
-        if "c1_camera_drop_s" in patch:
-            self.c1_camera_drop_s = max(0.0, float(patch["c1_camera_drop_s"]))
-        if "c2_slow_disk_ms" in patch:
-            self.c2_slow_disk_ms = max(0.0, float(patch["c2_slow_disk_ms"]))
-        if "c3_kill_writer_after_frames" in patch:
-            self.c3_kill_writer_after_frames = max(0, int(patch["c3_kill_writer_after_frames"]))
-        if "c4_preflight_disk_low" in patch:
-            self.c4_preflight_disk_low = bool(patch["c4_preflight_disk_low"])
-        if "c4_preflight_encoder_fail" in patch:
-            self.c4_preflight_encoder_fail = bool(patch["c4_preflight_encoder_fail"])
-        if "c5_timestamp_spike" in patch:
-            self.c5_timestamp_spike = bool(patch["c5_timestamp_spike"])
+from ..engine.session import EdgeSessionController
+from ..engine.state_machine import InvalidStateError
+from ..sinks.lerobot_v21_sink import LeRobotV21Sink
 
 
 def _run_c1_camera_drop(base_dir: Path) -> dict[str, Any]:
-    from .engine.capture_loop import EdgeSessionController
-
-    ctrl = EdgeSessionController(
-        output_dir=base_dir / "c1",
-        fps=30,
-        width=160,
-        height=120,
-    )
+    ctrl = EdgeSessionController(output_dir=base_dir / "c1", fps=30, width=160, height=120)
     try:
         ctrl.run_preflight()
         ctrl.update_chaos({"c1_camera_drop_s": 0.4})
@@ -61,18 +23,17 @@ def _run_c1_camera_drop(base_dir: Path) -> dict[str, Any]:
         saw_degraded = False
         deadline = time.monotonic() + 2.5
         while time.monotonic() < deadline:
-            snap = ctrl.snapshot()
-            if snap["state"] == "DEGRADED":
+            cur_state = ctrl.state.value
+            if cur_state == "DEGRADED":
                 saw_degraded = True
-            if saw_degraded and snap["state"] == "RECORDING":
+            if saw_degraded and cur_state == "RECORDING":
                 break
             time.sleep(0.05)
         result = ctrl.stop_recording()
-        final_ok = bool(result.get("ok")) and saw_degraded
         return {
             "id": "C1",
             "name": "camera_dropout_recovery",
-            "passed": final_ok,
+            "passed": bool(result.get("ok")) and saw_degraded,
             "saw_degraded": saw_degraded,
             "frames_written": result.get("frames_written", 0),
         }
@@ -81,14 +42,8 @@ def _run_c1_camera_drop(base_dir: Path) -> dict[str, Any]:
 
 
 def _run_c2_slow_disk_backpressure(base_dir: Path) -> dict[str, Any]:
-    from .engine.capture_loop import EdgeSessionController
-
     ctrl = EdgeSessionController(
-        output_dir=base_dir / "c2",
-        fps=30,
-        width=160,
-        height=120,
-        queue_capacity=12,
+        output_dir=base_dir / "c2", fps=30, width=160, height=120, queue_capacity=12
     )
     try:
         ctrl.run_preflight()
@@ -100,11 +55,10 @@ def _run_c2_slow_disk_backpressure(base_dir: Path) -> dict[str, Any]:
         result = ctrl.stop_recording()
         max_depth = int(mid_snap["telemetry"]["max_queue_depth"])
         rss_mb = float(result.get("rss_mb", mid_snap["telemetry"]["writer_rss_mb"]))
-        passed = bool(result.get("ok")) and max_depth >= 6 and rss_mb < 300.0
         return {
             "id": "C2",
             "name": "slow_disk_bounded_backpressure",
-            "passed": passed,
+            "passed": bool(result.get("ok")) and max_depth >= 6 and rss_mb < 300.0,
             "max_queue_depth": max_depth,
             "queue_capacity": 12,
             "writer_rss_mb": rss_mb,
@@ -115,19 +69,14 @@ def _run_c2_slow_disk_backpressure(base_dir: Path) -> dict[str, Any]:
 
 
 def _run_c3_writer_sigkill_recovery(base_dir: Path) -> dict[str, Any]:
-    from .engine.capture_loop import EdgeSessionController
-    from .engine.lerobot_v21 import list_committed_episodes
-
     ds_dir = base_dir / "c3"
     ctrl = EdgeSessionController(output_dir=ds_dir, fps=30, width=160, height=120)
     try:
-        # Commit 1 clean baseline episode first
         ctrl.run_preflight()
         ctrl.start_recording(task_prompt="baseline_before_crash")
         time.sleep(0.55)
         ep0 = ctrl.stop_recording()
 
-        # Now start episode 1 and hard-kill writer after 8 frames
         ctrl.run_preflight()
         ctrl.update_chaos({"c3_kill_writer_after_frames": 8})
         ctrl.start_recording(task_prompt="crashed_episode")
@@ -136,7 +85,7 @@ def _run_c3_writer_sigkill_recovery(base_dir: Path) -> dict[str, Any]:
             time.sleep(0.05)
         quarantined = ctrl.state.value == "QUARANTINED"
         rec = ctrl.recover_quarantine()
-        committed = list_committed_episodes(ds_dir)
+        committed = LeRobotV21Sink().list_episodes(ds_dir)
         passed = (
             bool(ep0.get("ok"))
             and quarantined
@@ -157,9 +106,6 @@ def _run_c3_writer_sigkill_recovery(base_dir: Path) -> dict[str, Any]:
 
 
 def _run_c4_preflight_block(base_dir: Path) -> dict[str, Any]:
-    from .engine.capture_loop import EdgeSessionController
-    from .engine.state_machine import InvalidStateError
-
     ctrl = EdgeSessionController(output_dir=base_dir / "c4", fps=30, width=160, height=120)
     try:
         ctrl.update_chaos({"c4_preflight_disk_low": True})
@@ -169,12 +115,12 @@ def _run_c4_preflight_block(base_dir: Path) -> dict[str, Any]:
             ctrl.start_recording(task_prompt="should_fail")
         except InvalidStateError:
             blocked_start = True
-        passed = (not report.passed) and blocked_start and ("disk_headroom" in report.to_dict()["failed_ids"])
+        failed_ids = report.to_dict()["failed_ids"]
         return {
             "id": "C4",
             "name": "preflight_gate_hard_block",
-            "passed": passed,
-            "failed_ids": report.to_dict()["failed_ids"],
+            "passed": (not report.passed) and blocked_start and ("disk_headroom" in failed_ids),
+            "failed_ids": failed_ids,
             "start_rejected": blocked_start,
         }
     finally:
@@ -182,10 +128,6 @@ def _run_c4_preflight_block(base_dir: Path) -> dict[str, Any]:
 
 
 def _run_c5_bad_episode_injection(base_dir: Path) -> dict[str, Any]:
-    import pyarrow.parquet as pq
-
-    from .engine.capture_loop import EdgeSessionController
-
     ds_dir = base_dir / "c5"
     ctrl = EdgeSessionController(output_dir=ds_dir, fps=30, width=160, height=120)
     try:
@@ -198,11 +140,10 @@ def _run_c5_bad_episode_injection(base_dir: Path) -> dict[str, Any]:
         table = pq.read_table(pq_path)
         ts = table["timestamp"].to_pylist()
         max_dt = max((ts[i] - ts[i - 1]) for i in range(1, len(ts))) if len(ts) > 1 else 0.0
-        passed = bool(result.get("ok")) and max_dt > 0.3
         return {
             "id": "C5",
             "name": "intentional_timestamp_spike_for_robodata",
-            "passed": passed,
+            "passed": bool(result.get("ok")) and max_dt > 0.3,
             "max_timestamp_gap_s": round(max_dt, 4),
             "frames_written": len(ts),
         }
@@ -211,9 +152,6 @@ def _run_c5_bad_episode_injection(base_dir: Path) -> dict[str, Any]:
 
 
 def _run_c6_discard_last_rollback(base_dir: Path) -> dict[str, Any]:
-    from .engine.capture_loop import EdgeSessionController
-    from .engine.lerobot_v21 import list_committed_episodes
-
     ds_dir = base_dir / "c6"
     ctrl = EdgeSessionController(output_dir=ds_dir, fps=30, width=160, height=120)
     try:
@@ -225,7 +163,7 @@ def _run_c6_discard_last_rollback(base_dir: Path) -> dict[str, Any]:
             if not res.get("ok"):
                 return {"id": "C6", "name": "atomic_discard_last", "passed": False}
         discard = ctrl.discard_last()
-        remaining = list_committed_episodes(ds_dir)
+        remaining = LeRobotV21Sink().list_episodes(ds_dir)
         passed = (
             bool(discard.get("discarded"))
             and discard.get("episode_index") == 1
@@ -242,16 +180,27 @@ def _run_c6_discard_last_rollback(base_dir: Path) -> dict[str, Any]:
         ctrl.shutdown()
 
 
+def _run_all(base: Path) -> list[dict[str, Any]]:
+    return [
+        _run_c1_camera_drop(base),
+        _run_c2_slow_disk_backpressure(base),
+        _run_c3_writer_sigkill_recovery(base),
+        _run_c4_preflight_block(base),
+        _run_c5_bad_episode_injection(base),
+        _run_c6_discard_last_rollback(base),
+    ]
+
+
 def verify_chaos_suite(work_root: Path | None = None) -> dict[str, Any]:
     """Run all 6 deterministic chaos fault-injection scenarios end-to-end."""
     t0 = time.perf_counter()
     if work_root is not None:
         base = Path(work_root)
         base.mkdir(parents=True, exist_ok=True)
-        scenarios = _run_all_scenarios(base)
+        scenarios = _run_all(base)
     else:
         with tempfile.TemporaryDirectory(prefix="robocollect_chaos_") as tmp_dir:
-            scenarios = _run_all_scenarios(Path(tmp_dir))
+            scenarios = _run_all(Path(tmp_dir))
 
     elapsed_s = round(time.perf_counter() - t0, 2)
     passed_count = sum(1 for s in scenarios if s["passed"])
@@ -262,14 +211,3 @@ def verify_chaos_suite(work_root: Path | None = None) -> dict[str, Any]:
         "elapsed_s": elapsed_s,
         "scenarios": scenarios,
     }
-
-
-def _run_all_scenarios(base: Path) -> list[dict[str, Any]]:
-    return [
-        _run_c1_camera_drop(base),
-        _run_c2_slow_disk_backpressure(base),
-        _run_c3_writer_sigkill_recovery(base),
-        _run_c4_preflight_block(base),
-        _run_c5_bad_episode_injection(base),
-        _run_c6_discard_last_rollback(base),
-    ]

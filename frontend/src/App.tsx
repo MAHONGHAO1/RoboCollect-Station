@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { cockpitApi, IS_STATIC_DEMO } from './cockpit/api';
 import { CameraTelemetryStage } from './cockpit/CameraTelemetryStage';
-import { ControlChaosPanel } from './cockpit/ControlChaosPanel';
+import { ChaosSandboxCard } from './cockpit/ChaosSandboxCard';
+import { EpisodeLedgerCard } from './cockpit/EpisodeLedgerCard';
 import { pickText, type Lang } from './cockpit/i18n';
+import { RecordingControlCard } from './cockpit/RecordingControlCard';
+import { RoboDataHandoffCard } from './cockpit/RoboDataHandoffCard';
 import { TopPreflightBar } from './cockpit/TopPreflightBar';
 import type {
   ChaosConfig,
@@ -10,6 +13,21 @@ import type {
   SessionSnapshot,
   TelemetryPoint,
 } from './cockpit/types';
+
+const KEY_TO_DELTA: Record<string, [number, number]> = {
+  ArrowUp: [0, 1],
+  w: [0, 1],
+  W: [0, 1],
+  ArrowDown: [0, -1],
+  s: [0, -1],
+  S: [0, -1],
+  ArrowLeft: [-1, 0],
+  a: [-1, 0],
+  A: [-1, 0],
+  ArrowRight: [1, 0],
+  d: [1, 0],
+  D: [1, 0],
+};
 
 export function App() {
   const [lang, setLang] = useState<Lang>('zh');
@@ -32,9 +50,7 @@ export function App() {
       const next = await cockpitApi.getState();
       setSnap(next);
       setTaskPrompt(next.task_prompt);
-      if (next.telemetry_history.length > 0) {
-        setHistory(next.telemetry_history);
-      }
+      if (next.telemetry_history.length > 0) setHistory(next.telemetry_history);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     }
@@ -42,14 +58,11 @@ export function App() {
 
   useEffect(() => {
     void refreshState();
-    const unsub = cockpitApi.subscribeTelemetry((pkt) => {
-      if (pkt.frames) {
-        setFrames(pkt.frames);
-      }
+    return cockpitApi.subscribeTelemetry((pkt) => {
+      if (pkt.frames) setFrames(pkt.frames);
       setSnap((prev) => {
         if (!prev) return prev;
-        const stateChanged = prev.state !== pkt.state || prev.episodes.length !== pkt.episodes_count;
-        if (stateChanged) {
+        if (prev.state !== pkt.state || prev.episodes.length !== pkt.episodes_count) {
           void refreshState();
         }
         return {
@@ -65,8 +78,20 @@ export function App() {
         setHistory((prev) => [...prev.slice(-119), pkt.telemetry]);
       }
     });
-    return unsub;
   }, [refreshState]);
+
+  useEffect(() => {
+    const onKeyDown = (evt: KeyboardEvent) => {
+      const tag = (evt.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const delta = KEY_TO_DELTA[evt.key];
+      if (!delta) return;
+      evt.preventDefault();
+      void cockpitApi.sendControl(delta[0], delta[1]);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const runAction = useCallback(
     async (fn: () => Promise<void>) => {
@@ -116,7 +141,14 @@ export function App() {
         onToggleLang={() => setLang((l) => (l === 'zh' ? 'en' : 'zh'))}
         onSelectAdapter={(adapterId) =>
           void runAction(async () => {
+            setFrames({});
             await cockpitApi.updateConfig({ adapter_id: adapterId });
+          })
+        }
+        onSelectEnv={(envId) =>
+          void runAction(async () => {
+            setFrames({});
+            await cockpitApi.updateConfig({ env_id: envId });
           })
         }
         onRunPreflight={() =>
@@ -130,11 +162,7 @@ export function App() {
         <div
           role="alert"
           className="px-4 py-1.5 text-xs border-b flex items-center justify-between"
-          style={{
-            background: 'var(--danger-soft)',
-            borderColor: 'var(--danger)',
-            color: 'var(--danger)',
-          }}
+          style={{ background: 'var(--danger-soft)', borderColor: 'var(--danger)', color: 'var(--danger)' }}
         >
           <span>{errorMsg}</span>
           <button type="button" onClick={() => setErrorMsg('')} className="underline cursor-pointer">
@@ -159,45 +187,61 @@ export function App() {
           onNudgeControl={(dx, dy) => void cockpitApi.sendControl(dx, dy)}
         />
 
-        <ControlChaosPanel
-          lang={lang}
-          state={snap.state}
-          taskPrompt={taskPrompt}
-          outputDir={snap.output_dir}
-          chaos={snap.chaos}
-          episodes={snap.episodes}
-          quarantinedRuns={snap.quarantined_runs}
-          incidents={snap.incidents}
-          handoff={handoff}
-          busy={busy}
-          onTaskPromptChange={setTaskPrompt}
-          onStart={() =>
-            void runAction(async () => {
-              setHistory([]);
-              setHandoff(null);
-              await cockpitApi.startRecording(taskPrompt);
-            })
-          }
-          onStop={() => void runAction(() => cockpitApi.stopRecording())}
-          onRecover={() => void runAction(() => cockpitApi.recoverQuarantine())}
-          onDiscardLast={() =>
-            void runAction(async () => {
-              setHandoff(null);
-              await cockpitApi.discardLast();
-            })
-          }
-          onUpdateChaos={handleUpdateChaos}
-          onKillWriter={() => {
-            setHasChaosTriggered(true);
-            void runAction(() => cockpitApi.killWriterNow());
-          }}
-          onCheckRoboData={() =>
-            void runAction(async () => {
-              const res = await cockpitApi.handoffRoboData();
-              setHandoff(res);
-            })
-          }
-        />
+        <aside className="w-full lg:w-[360px] shrink-0 flex flex-col gap-3 overflow-y-auto pl-0.5">
+          <RecordingControlCard
+            lang={lang}
+            state={snap.state}
+            taskPrompt={taskPrompt}
+            episodesCount={snap.episodes.length}
+            busy={busy}
+            onTaskPromptChange={setTaskPrompt}
+            onStart={() =>
+              void runAction(async () => {
+                setHistory([]);
+                setHandoff(null);
+                await cockpitApi.startRecording(taskPrompt);
+              })
+            }
+            onStop={() => void runAction(() => cockpitApi.stopRecording())}
+            onRecover={() => void runAction(() => cockpitApi.recoverQuarantine())}
+            onDiscardLast={() =>
+              void runAction(async () => {
+                setHandoff(null);
+                await cockpitApi.discardLast();
+              })
+            }
+          />
+          <ChaosSandboxCard
+            lang={lang}
+            state={snap.state}
+            chaos={snap.chaos}
+            busy={busy}
+            onUpdateChaos={handleUpdateChaos}
+            onKillWriter={() => {
+              setHasChaosTriggered(true);
+              void runAction(() => cockpitApi.killWriterNow());
+            }}
+          />
+          <RoboDataHandoffCard
+            lang={lang}
+            state={snap.state}
+            outputDir={snap.output_dir}
+            episodesCount={snap.episodes.length}
+            handoff={handoff}
+            busy={busy}
+            onCheckRoboData={() =>
+              void runAction(async () => {
+                setHandoff(await cockpitApi.handoffRoboData());
+              })
+            }
+          />
+          <EpisodeLedgerCard
+            lang={lang}
+            episodes={snap.episodes}
+            quarantinedRuns={snap.quarantined_runs}
+            incidents={snap.incidents}
+          />
+        </aside>
       </main>
     </div>
   );

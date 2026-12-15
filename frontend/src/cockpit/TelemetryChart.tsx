@@ -11,6 +11,12 @@ interface TelemetryChartProps {
   subtitle?: string;
 }
 
+function hasCanvas2d(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  const probe = document.createElement('canvas');
+  return typeof probe.getContext === 'function' && Boolean(probe.getContext('2d'));
+}
+
 export function TelemetryChart({
   title,
   unit,
@@ -23,59 +29,73 @@ export function TelemetryChart({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const plotRef = useRef<uPlot | null>(null);
 
+  // Create uPlot instance ONCE per mount; resize cleanly with ResizeObserver
   useEffect(() => {
     const el = hostRef.current;
-    if (!el || typeof window === 'undefined' || !window.matchMedia) return;
-    const probe = document.createElement('canvas');
-    if (typeof probe.getContext !== 'function' || !probe.getContext('2d')) return;
+    if (!el || !hasCanvas2d()) return;
 
-    const xs = timestamps.length >= 2 ? timestamps : [0, 1];
-    const ys = values.length >= 2 ? values : [latestValue, latestValue];
     const width = Math.max(180, el.clientWidth || 220);
+    const plot = new uPlot(
+      {
+        width,
+        height: 86,
+        legend: { show: false },
+        cursor: { show: false },
+        scales: { x: { time: false } },
+        axes: [
+          { show: false },
+          {
+            size: 38,
+            stroke: '#64748b',
+            grid: { stroke: 'rgba(148,163,184,0.16)', width: 1 },
+            ticks: { show: false },
+            font: '10px ui-monospace, monospace',
+          },
+        ],
+        series: [
+          {},
+          {
+            stroke: color,
+            width: 2,
+            fill: `${color}1f`,
+          },
+        ],
+      },
+      [
+        [0, 1],
+        [0, 0],
+      ],
+      el,
+    );
+    plotRef.current = plot;
 
-    try {
-      const plot = new uPlot(
-        {
-          width,
-          height: 86,
-          legend: { show: false },
-          cursor: { show: false },
-          scales: { x: { time: false } },
-          axes: [
-            { show: false },
-            {
-              size: 38,
-              stroke: '#64748b',
-              grid: { stroke: 'rgba(148,163,184,0.16)', width: 1 },
-              ticks: { show: false },
-              font: '10px ui-monospace, monospace',
-            },
-          ],
-          series: [
-            {},
-            {
-              stroke: color,
-              width: 2,
-              fill: `${color}1f`,
-            },
-          ],
-        },
-        [xs, ys],
-        el,
-      );
-      plotRef.current = plot;
-    } catch {
-      // jsdom environments without CanvasRenderingContext2D render numeric KPI cleanly
-    }
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver((entries) => {
+            const w = Math.floor(entries[0]?.contentRect.width || 0);
+            if (w >= 120 && plotRef.current) {
+              plotRef.current.setSize({ width: w, height: 86 });
+            }
+          })
+        : null;
+    ro?.observe(el);
 
     return () => {
-      if (plotRef.current) {
-        plotRef.current.destroy();
-        plotRef.current = null;
-      }
+      ro?.disconnect();
+      plot.destroy();
+      plotRef.current = null;
       el.innerHTML = '';
     };
-  }, [color, timestamps, values, latestValue]);
+  }, [color]);
+
+  // High-frequency incremental data updates without destroying/recreating canvas
+  useEffect(() => {
+    const plot = plotRef.current;
+    if (!plot) return;
+    const xs = timestamps.length >= 2 ? timestamps : [0, 1];
+    const ys = values.length >= 2 ? values : [latestValue, latestValue];
+    plot.setData([xs, ys]);
+  }, [timestamps, values, latestValue]);
 
   return (
     <div

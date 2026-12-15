@@ -36,6 +36,8 @@ export const cockpitApi = {
 
   async updateConfig(patch: {
     adapter_id?: string;
+    sink_id?: string;
+    env_id?: string;
     fps?: number;
     task_prompt?: string;
   }): Promise<SessionSnapshot> {

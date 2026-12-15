@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-import threading
 from typing import Any
 
 from ..preflight import PreflightReport
@@ -118,7 +118,6 @@ class SessionStateMachine:
             return event
 
     def record_preflight_result(self, report: PreflightReport) -> SessionState:
-        """Apply preflight outcome: ARMED only if all checks passed, else back to IDLE."""
         with self._lock:
             self._preflight = report
         target = SessionState.ARMED if report.passed else SessionState.IDLE
@@ -130,7 +129,6 @@ class SessionStateMachine:
         return target
 
     def invalidate_preflight(self, *, reason: str = "config_changed") -> None:
-        """Force re-running preflight whenever configuration mutates."""
         with self._lock:
             self._preflight = None
             if self._state == SessionState.ARMED:
@@ -146,7 +144,6 @@ class SessionStateMachine:
                 self._state = SessionState.IDLE
 
     def assert_can_start_recording(self, current_fingerprint: str) -> None:
-        """Enforce non-bypassable preflight gate before launching writer subprocess."""
         with self._lock:
             if self._state != SessionState.ARMED:
                 raise InvalidStateError(

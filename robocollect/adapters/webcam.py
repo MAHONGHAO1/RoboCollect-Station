@@ -30,12 +30,7 @@ class WebcamAdapter(HardwareAdapter):
     """Captures live RGB frames from a local USB/laptop camera plus smooth proxy joints."""
 
     def __init__(
-        self,
-        *,
-        device_index: int = 0,
-        fps: int = 30,
-        width: int = 640,
-        height: int = 480,
+        self, *, device_index: int = 0, fps: int = 30, width: int = 640, height: int = 480
     ) -> None:
         self._device_index = int(device_index)
         self._fps = int(fps)
@@ -48,7 +43,11 @@ class WebcamAdapter(HardwareAdapter):
 
     def info(self) -> AdapterInfo:
         installed = webcam_extra_installed()
-        reason = "" if installed else "Optional [camera] extra not installed (pip install 'robocollect-station[camera]')"
+        reason = (
+            ""
+            if installed
+            else "Optional [camera] extra not installed (pip install 'robocollect-station[camera]')"
+        )
         return AdapterInfo(
             adapter_id="webcam",
             label="Local Webcam + Proxy Arm ([camera])",
@@ -105,7 +104,7 @@ class WebcamAdapter(HardwareAdapter):
     def _proxy_joints(self, t_sec: float) -> np.ndarray:
         freqs = np.array([0.35, 0.42, 0.50, 0.30, 0.45, 0.25])
         phases = np.array([0.0, 0.7, 1.4, 2.1, 0.4, 1.1])
-        return (0.45 * np.sin(2.0 * math.pi * freqs * t_sec + phases)).astype(np.float32)
+        return np.asarray(0.45 * np.sin(2.0 * math.pi * freqs * t_sec + phases), dtype=np.float32)
 
     def read_step(self, step_index: int, elapsed_s: float) -> CapturedStep:
         if self._cap is None:
@@ -121,7 +120,7 @@ class WebcamAdapter(HardwareAdapter):
         return CapturedStep(
             seq=step_index,
             timestamp_s=round(elapsed_s, 6),
-            monotonic_ns=time.monotonic_ns(),
+            monotonic_ns=time.perf_counter_ns(),
             state=self._proxy_joints(elapsed_s),
             action=self._proxy_joints(elapsed_s + dt),
             images={"observation.images.cam_webcam": rgb},

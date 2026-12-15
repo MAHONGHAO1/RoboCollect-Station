@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import time
+from pathlib import Path
 
 import av
 import pyarrow.parquet as pq
 
 from robocollect.bench import run_steady_state_benchmark
-from robocollect.chaos import verify_chaos_suite
 from robocollect.cli import main as cli_main
-from robocollect.engine.capture_loop import EdgeSessionController
-from robocollect.engine.recovery import STAGING_DIR_NAME
+from robocollect.engine.paths import STAGING_DIR_NAME
+from robocollect.engine.session import EdgeSessionController
+from robocollect.faults.verify import verify_chaos_suite
 
 
 def test_isolated_writer_commits_valid_lerobot_v21_episode(tmp_path: Path) -> None:
@@ -54,7 +54,9 @@ def test_startup_recovers_orphan_staging_automatically(tmp_path: Path) -> None:
     ds_dir = tmp_path / "crashed_session"
     orphan = ds_dir / STAGING_DIR_NAME / "run_orphan_001"
     orphan.mkdir(parents=True)
-    (orphan / "wal.json").write_text(json.dumps({"status": "writing", "frames_written": 4}), encoding="utf-8")
+    (orphan / "wal.json").write_text(
+        json.dumps({"status": "writing", "frames_written": 4}), encoding="utf-8"
+    )
     (orphan / "partial.mp4").write_bytes(b"incomplete")
 
     ctrl = EdgeSessionController(output_dir=ds_dir, fps=30, width=160, height=120)
@@ -90,11 +92,25 @@ def test_cli_doctor_record_and_quick_bench(tmp_path: Path, capsys) -> None:
     assert cli_main(["doctor", "--json"]) == 0
     doc_payload = json.loads(capsys.readouterr().out)
     assert doc_payload["app_version"]
+    assert "sinks" in doc_payload
 
     rec_dir = tmp_path / "cli_rec"
-    assert cli_main(
-        ["record", "--output-dir", str(rec_dir), "--duration", "0.7", "--width", "160", "--height", "120"]
-    ) == 0
+    assert (
+        cli_main(
+            [
+                "record",
+                "--output-dir",
+                str(rec_dir),
+                "--duration",
+                "0.7",
+                "--width",
+                "160",
+                "--height",
+                "120",
+            ]
+        )
+        == 0
+    )
     rec_out = json.loads(capsys.readouterr().out)
     assert rec_out["ok"] is True
 

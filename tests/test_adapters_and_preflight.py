@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-import tomllib
 
 import numpy as np
 import pytest
+import tomllib
 
 from robocollect.adapters.registry import create_adapter, list_adapters
 from robocollect.adapters.synthetic import SyntheticRigAdapter

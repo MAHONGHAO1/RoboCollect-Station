@@ -3,27 +3,25 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
-import shutil
 import subprocess
 import tempfile
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, WebSocket
 from pydantic import BaseModel, Field
 
-from ..engine.capture_loop import EdgeSessionController
+from ..cli import resolve_robodata_cli
+from ..engine.session import EdgeSessionController
 from ..engine.state_machine import InvalidStateError
 from ..version import APP_VERSION
 from .stream import handle_telemetry_websocket
 
-_SIBLING_ROBODATA_EXE = Path(
-    r"C:\Users\EDY\Desktop\workspace\Project_047_双平台本地部署与演示验收\tmp\repos\embodied\.venv\Scripts\robodata.exe"
-)
-
 
 class ConfigUpdateRequest(BaseModel):
     adapter_id: str | None = None
+    sink_id: str | None = None
+    env_id: str | None = None
     fps: int | None = Field(default=None, ge=5, le=60)
     task_prompt: str | None = None
     output_dir: str | None = None
@@ -49,22 +47,26 @@ class ControlInputRequest(BaseModel):
 
 def _safe_output_path(raw: str) -> Path:
     cleaned = raw.strip()
-    if not cleaned or cleaned.startswith("\\\\") or cleaned.startswith("//") or ".." in Path(cleaned).parts:
+    unsafe_prefix = cleaned.startswith("\\\\") or cleaned.startswith("//")
+    if not cleaned or unsafe_prefix or ".." in Path(cleaned).parts:
         raise HTTPException(status_code=400, detail="Invalid or unsafe output_dir path")
     return Path(cleaned).expanduser().resolve()
 
 
-def _resolve_robodata_cli() -> str | None:
-    found = shutil.which("robodata")
-    if found:
-        return found
-    if _SIBLING_ROBODATA_EXE.is_file():
-        return str(_SIBLING_ROBODATA_EXE)
-    return None
+def _parse_robodata_report(out_dir: Path) -> list[dict[str, Any]]:
+    report_file = out_dir / "quality_report.json"
+    if not report_file.is_file():
+        return []
+    try:
+        summary = json.loads(report_file.read_text(encoding="utf-8"))
+        eps = summary.get("episodes", []) if isinstance(summary, dict) else []
+        return eps if isinstance(eps, list) else []
+    except ValueError:
+        return []
 
 
 def _run_robodata_handoff_check(dataset_root: Path) -> dict[str, Any]:
-    exe = _resolve_robodata_cli()
+    exe = resolve_robodata_cli()
     open_cmd = f'robodata open "{dataset_root}"'
     check_cmd = f'robodata check --data-root "{dataset_root}" --fail-on-incomplete'
     if not exe:
@@ -86,14 +88,7 @@ def _run_robodata_handoff_check(dataset_root: Path) -> dict[str, Any]:
             timeout=60,
             check=False,
         )
-        summary: dict[str, Any] = {}
-        report_file = out_dir / "quality_report.json"
-        if report_file.is_file():
-            try:
-                summary = json.loads(report_file.read_text(encoding="utf-8"))
-            except ValueError:
-                summary = {}
-        episodes = summary.get("episodes", []) if isinstance(summary, dict) else []
+        episodes = _parse_robodata_report(out_dir)
         issues = [issue for ep in episodes for issue in ep.get("issues", [])]
         return {
             "robodata_installed": True,
@@ -108,7 +103,9 @@ def _run_robodata_handoff_check(dataset_root: Path) -> dict[str, Any]:
         }
 
 
-def _register_core_routes(router: APIRouter, controller: EdgeSessionController) -> None:
+def _register_read_routes(
+    router: APIRouter, controller: EdgeSessionController, frontend_version_match: bool
+) -> None:
     @router.get("/api/health")
     def get_health() -> dict[str, Any]:
         return {
@@ -116,6 +113,7 @@ def _register_core_routes(router: APIRouter, controller: EdgeSessionController) 
             "version": APP_VERSION,
             "state": controller.state.value,
             "scope": "loopback",
+            "frontend_version_match": frontend_version_match,
         }
 
     @router.get("/api/state")
@@ -124,14 +122,24 @@ def _register_core_routes(router: APIRouter, controller: EdgeSessionController) 
 
     @router.get("/api/adapters")
     def get_adapters() -> list[dict[str, Any]]:
-        return controller.snapshot()["available_adapters"]
+        result: list[dict[str, Any]] = controller.snapshot()["available_adapters"]
+        return result
 
+    @router.get("/api/sinks")
+    def get_sinks() -> list[dict[str, Any]]:
+        result: list[dict[str, Any]] = controller.snapshot()["available_sinks"]
+        return result
+
+
+def _register_config_routes(router: APIRouter, controller: EdgeSessionController) -> None:
     @router.post("/api/config")
     def post_config(req: ConfigUpdateRequest) -> dict[str, Any]:
         out_path = _safe_output_path(req.output_dir) if req.output_dir is not None else None
         try:
             return controller.configure(
                 adapter_id=req.adapter_id,
+                sink_id=req.sink_id,
+                env_id=req.env_id,
                 fps=req.fps,
                 task_prompt=req.task_prompt,
                 output_dir=out_path,
@@ -147,6 +155,8 @@ def _register_core_routes(router: APIRouter, controller: EdgeSessionController) 
         except InvalidStateError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
+
+def _register_recording_routes(router: APIRouter, controller: EdgeSessionController) -> None:
     @router.post("/api/recording/start")
     def post_start(req: StartRecordingRequest | None = None) -> dict[str, Any]:
         try:
@@ -200,9 +210,13 @@ def _register_ops_routes(router: APIRouter, controller: EdgeSessionController) -
         await handle_telemetry_websocket(websocket, controller)
 
 
-def build_router(controller: EdgeSessionController) -> APIRouter:
+def build_router(
+    controller: EdgeSessionController, *, frontend_version_match: bool = True
+) -> APIRouter:
     """Create FastAPI router bound to a single EdgeSessionController instance."""
     router = APIRouter()
-    _register_core_routes(router, controller)
+    _register_read_routes(router, controller, frontend_version_match)
+    _register_config_routes(router, controller)
+    _register_recording_routes(router, controller)
     _register_ops_routes(router, controller)
     return router

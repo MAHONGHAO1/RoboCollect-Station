@@ -11,7 +11,7 @@ import numpy as np
 
 @dataclass(frozen=True)
 class CameraSpec:
-    """Declared RGB video stream specification for LeRobot v2.1 metadata."""
+    """Declared RGB video stream specification for downstream dataset sinks."""
 
     key: str
     width: int
@@ -34,6 +34,8 @@ class AdapterInfo:
     mode: str
     available: bool = True
     unavailable_reason: str = ""
+    env_options: tuple[str, ...] = ()
+    active_env: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize descriptor into JSON-safe dictionary."""
@@ -52,6 +54,8 @@ class AdapterInfo:
             "mode": self.mode,
             "available": self.available,
             "unavailable_reason": self.unavailable_reason,
+            "env_options": list(self.env_options),
+            "active_env": self.active_env,
         }
 
 
@@ -94,3 +98,7 @@ class HardwareAdapter(ABC):
     def set_control_input(self, command: dict[str, float]) -> None:
         """Apply optional interactive teleoperation targets (no-op by default)."""
         _ = command
+
+    def extra_preflight_checks(self) -> tuple[Any, ...]:
+        """Return optional adapter-specific PreflightCheck callables."""
+        return ()

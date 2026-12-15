@@ -27,6 +27,8 @@ export interface AdapterInfo {
   mode: string;
   available: boolean;
   unavailable_reason: string;
+  env_options?: string[];
+  active_env?: string;
 }
 
 export interface PreflightCheck {
@@ -101,6 +103,8 @@ export interface SessionSnapshot {
   state: SessionState;
   output_dir: string;
   task_prompt: string;
+  sink_id?: string;
+  available_sinks?: Array<{ sink_id: string; label: string }>;
   active_run_id: string | null;
   active_episode_index: number | null;
   adapter: AdapterInfo;

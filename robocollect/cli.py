@@ -1,48 +1,52 @@
-"""CLI entrypoint for RoboCollect Station (works zero-web for core CLI & CI gates)."""
+"""CLI entrypoint for RoboCollect Station (zero-web core CLI and CI verification gates)."""
 
 from __future__ import annotations
 
 import argparse
 import importlib.util
 import json
-from pathlib import Path
+import os
 import shutil
 import subprocess
 import sys
 import time
-from typing import Sequence
+from collections.abc import Sequence
+from pathlib import Path
 
-from .adapters.registry import list_adapters
+from .adapters.registry import list_adapters, sim_extra_installed
 from .bench import format_benchmark_summary, run_steady_state_benchmark
-from .chaos import verify_chaos_suite
-from .engine.capture_loop import EdgeSessionController
+from .engine.session import EdgeSessionController
+from .faults.verify import verify_chaos_suite
+from .sinks.registry import list_sinks
 from .version import APP_VERSION, DEFAULT_PORT
+
+
+def resolve_robodata_cli() -> str | None:
+    """Locate robodata CLI via explicit ROBOCOLLECT_ROBODATA_BIN env var or system PATH."""
+    override = os.environ.get("ROBOCOLLECT_ROBODATA_BIN", "").strip()
+    if override and Path(override).is_file():
+        return str(Path(override))
+    return shutil.which("robodata")
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
     adapters = [a.to_dict() for a in list_adapters()]
-    robodata_cli = shutil.which("robodata")
+    robodata_cli = resolve_robodata_cli()
     info = {
         "app_version": APP_VERSION,
         "python": sys.version.split()[0],
         "platform": sys.platform,
         "web_extra_installed": importlib.util.find_spec("fastapi") is not None,
         "camera_extra_installed": importlib.util.find_spec("cv2") is not None,
-        "sim_extra_installed": (
-            importlib.util.find_spec("gymnasium") is not None
-            and importlib.util.find_spec("mujoco") is not None
-        ),
+        "sim_extra_installed": sim_extra_installed(),
         "robodata_cli_path": robodata_cli or "",
         "adapters": adapters,
+        "sinks": list_sinks(),
     }
     if args.json:
         print(json.dumps(info, indent=2, ensure_ascii=False))
     else:
         print(f"RoboCollect Station v{APP_VERSION} (Python {info['python']} on {info['platform']})")
-        print(
-            f"Extras: web={info['web_extra_installed']} "
-            f"camera={info['camera_extra_installed']} sim={info['sim_extra_installed']}"
-        )
         print(f"RoboData CLI: {robodata_cli or 'not found in PATH'}")
         for item in adapters:
             status = "ready" if item["available"] else f"unavailable ({item['unavailable_reason']})"
@@ -58,10 +62,7 @@ def _cmd_verify_chaos(args: argparse.Namespace) -> int:
         for item in report["scenarios"]:
             mark = "PASS" if item["passed"] else "FAIL"
             print(f"[{mark}] {item['id']} {item['name']} -> {item}")
-        print(
-            f"Summary: {report['passed_count']}/{report['total_count']} passed "
-            f"in {report['elapsed_s']}s"
-        )
+        print(f"Summary: {report['passed_count']}/{report['total_count']} ({report['elapsed_s']}s)")
     return 0 if report["passed"] else 1
 
 
@@ -80,13 +81,16 @@ def _cmd_bench(args: argparse.Namespace) -> int:
 
 
 def _cmd_record(args: argparse.Namespace) -> int:
+    opts = {"env_id": args.env_id} if args.env_id else None
     ctrl = EdgeSessionController(
         output_dir=args.output_dir,
         adapter_id=args.adapter,
+        sink_id=args.sink,
         fps=int(args.fps),
         width=int(args.width),
         height=int(args.height),
         task_prompt=args.task,
+        adapter_options=opts,
     )
     try:
         preflight = ctrl.run_preflight()
@@ -103,24 +107,17 @@ def _cmd_record(args: argparse.Namespace) -> int:
 
 
 def _cmd_check_robodata(args: argparse.Namespace) -> int:
-    exe = shutil.which("robodata")
+    exe = resolve_robodata_cli()
     if not exe:
-        print(
-            "robodata CLI not found in PATH. Install with: pip install robodata-workbench",
-            file=sys.stderr,
-        )
+        print("robodata CLI not found. Install: pip install robodata-workbench", file=sys.stderr)
         return 2
     cmd = [exe, "check", "--data-root", str(args.data_root), "--fail-on-incomplete"]
-    completed = subprocess.run(cmd, check=False)
-    return int(completed.returncode)
+    return int(subprocess.run(cmd, check=False).returncode)
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:
     if importlib.util.find_spec("fastapi") is None or importlib.util.find_spec("uvicorn") is None:
-        print(
-            "Web UI requires optional [web] extra. Install: pip install 'robocollect-station[web]'",
-            file=sys.stderr,
-        )
+        print("Install web extra: pip install 'robocollect-station[web]'", file=sys.stderr)
         return 2
     import socket
     import webbrowser
@@ -138,11 +135,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
                 port = candidate
                 break
 
-    app = create_app(
-        output_dir=args.output_dir,
-        adapter_id=args.adapter,
-        fps=int(args.fps),
-    )
+    app = create_app(output_dir=args.output_dir, adapter_id=args.adapter, fps=int(args.fps))
     url = f"http://{host}:{port}"
     print(f"RoboCollect Station v{APP_VERSION} running at {url}")
     if not args.no_browser:
@@ -159,11 +152,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {APP_VERSION}")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_doc = sub.add_parser("doctor", help="Check Python environment, extras, and adapters")
-    p_doc.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_doc = sub.add_parser("doctor", help="Check Python environment, extras, adapters, and sinks")
+    p_doc.add_argument("--json", action="store_true")
     p_doc.set_defaults(handler=_cmd_doctor)
 
-    p_chaos = sub.add_parser("verify-chaos", help="Run all 6 deterministic chaos fault-injection tests")
+    p_chaos = sub.add_parser("verify-chaos", help="Run all 6 deterministic chaos scenarios")
     p_chaos.add_argument("--work-root", type=Path, default=None)
     p_chaos.add_argument("--json", action="store_true")
     p_chaos.set_defaults(handler=_cmd_verify_chaos)
@@ -174,12 +167,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_bench.add_argument("--width", type=int, default=640)
     p_bench.add_argument("--height", type=int, default=480)
     p_bench.add_argument("--output-dir", type=Path, default=None)
-    p_bench.add_argument("--quick", action="store_true", help="Short 3s CI smoke benchmark")
+    p_bench.add_argument("--quick", action="store_true")
     p_bench.set_defaults(handler=_cmd_bench)
 
-    p_rec = sub.add_parser("record", help="Headless CLI recording directly to LeRobot v2.1")
+    p_rec = sub.add_parser("record", help="Headless CLI recording directly to DatasetSink")
     p_rec.add_argument("--output-dir", type=Path, default=Path("./robocollect_session"))
     p_rec.add_argument("--adapter", default="synthetic")
+    p_rec.add_argument("--env-id", default=None)
+    p_rec.add_argument("--sink", default="lerobot_v21")
     p_rec.add_argument("--fps", type=int, default=30)
     p_rec.add_argument("--width", type=int, default=640)
     p_rec.add_argument("--height", type=int, default=480)
@@ -187,25 +182,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--task", default="cli_demo_task")
     p_rec.set_defaults(handler=_cmd_record)
 
-    p_chk = sub.add_parser("check-robodata", help="Verify a recorded directory via RoboData CLI")
+    p_chk = sub.add_parser("check-robodata", help="Verify recorded dataset via RoboData CLI")
     p_chk.add_argument("data_root", type=Path)
     p_chk.set_defaults(handler=_cmd_check_robodata)
 
     p_srv = sub.add_parser("serve", help="Launch local RoboCollect Edge Cockpit web UI")
-    p_srv.add_argument("--output-dir", type=Path, default=Path.home() / ".cache" / "robocollect" / "session")
+    p_srv.add_argument(
+        "--output-dir", type=Path, default=Path.home() / ".cache" / "robocollect" / "session"
+    )
     p_srv.add_argument("--adapter", default="synthetic")
     p_srv.add_argument("--fps", type=int, default=30)
     p_srv.add_argument("--host", default="127.0.0.1")
     p_srv.add_argument("--port", type=int, default=DEFAULT_PORT)
     p_srv.add_argument("--no-browser", action="store_true")
     p_srv.set_defaults(handler=_cmd_serve)
-
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    args = build_parser().parse_args(argv)
     return int(args.handler(args))
 
 

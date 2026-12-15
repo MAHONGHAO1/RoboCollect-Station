@@ -1,22 +1,21 @@
-"""Six-point deterministic preflight gate that blocks recording until hardware & IO are healthy."""
+"""Six deterministic preflight gate checks and configuration fingerprint calculation."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from fractions import Fraction
 import hashlib
 import io
 import json
-from pathlib import Path
 import shutil
 import time
+from dataclasses import dataclass, field
+from fractions import Fraction
+from pathlib import Path
 from typing import Any
 
 import av
 import numpy as np
 
-from .adapters.protocol import HardwareAdapter
+from ..adapters.protocol import HardwareAdapter
 
 
 @dataclass(frozen=True)
@@ -43,7 +42,7 @@ class PreflightCheck:
 
 @dataclass(frozen=True)
 class PreflightReport:
-    """Aggregated preflight verdict bound to an exact configuration fingerprint."""
+    """Aggregated preflight verdict bound to an exact hardware/IO configuration fingerprint."""
 
     passed: bool
     checked_at_iso: str
@@ -66,19 +65,22 @@ def compute_config_fingerprint(
     fps: int,
     output_dir: Path,
     camera_keys: tuple[str, ...],
+    sink_id: str = "lerobot_v21",
 ) -> str:
-    """Compute stable SHA-256 prefix that invalidates stale preflight when hardware/IO settings change."""
+    """Compute SHA-256 prefix that invalidates stale preflight when hardware/IO changes."""
     payload = {
         "adapter_id": adapter_id,
         "fps": int(fps),
         "output_dir": str(Path(output_dir).resolve()),
         "camera_keys": list(camera_keys),
+        "sink_id": sink_id,
     }
     raw = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()[:16]
 
 
-def _check_adapter(adapter: HardwareAdapter) -> tuple[PreflightCheck, float]:
+def check_adapter_connected(adapter: HardwareAdapter) -> tuple[PreflightCheck, float]:
+    """Verify adapter availability and live single-step probe."""
     info = adapter.info()
     if not info.available:
         return (
@@ -87,7 +89,7 @@ def _check_adapter(adapter: HardwareAdapter) -> tuple[PreflightCheck, float]:
                 title="Adapter & Sensor Connectivity",
                 passed=False,
                 summary=info.unavailable_reason or "Adapter unavailable",
-                remediation="Install required optional dependency or switch to synthetic adapter.",
+                remediation="Install required extra or switch to synthetic adapter.",
             ),
             0.0,
         )
@@ -106,12 +108,13 @@ def _check_adapter(adapter: HardwareAdapter) -> tuple[PreflightCheck, float]:
                 0.0,
             )
         sample_ms = float(probe.get("sample_ms", 0.0))
+        summary = f"{info.adapter_id} ready ({len(info.cameras)} cams, {info.state_dim}-DOF)"
         return (
             PreflightCheck(
                 check_id="adapter_connected",
                 title="Adapter & Sensor Connectivity",
                 passed=True,
-                summary=f"{info.adapter_id} ready ({len(info.cameras)} cameras, {info.state_dim}-DOF)",
+                summary=summary,
                 metrics=probe,
             ),
             sample_ms,
@@ -129,7 +132,8 @@ def _check_adapter(adapter: HardwareAdapter) -> tuple[PreflightCheck, float]:
         )
 
 
-def _check_clock_monotonic() -> PreflightCheck:
+def check_clock_monotonic() -> PreflightCheck:
+    """Verify high-resolution monotonic clock advances cleanly without coarse-tick stalls."""
     t1 = time.perf_counter_ns()
     time.sleep(0.002)
     t2 = time.perf_counter_ns()
@@ -139,13 +143,14 @@ def _check_clock_monotonic() -> PreflightCheck:
         check_id="clock_monotonic",
         title="Monotonic Clock Health",
         passed=ok,
-        summary=f"Monotonic delta={delta_ms:.2f} ms" if ok else "Monotonic clock stalled or jumped",
+        summary=f"Monotonic delta={delta_ms:.2f} ms" if ok else "Monotonic clock stalled",
         remediation="" if ok else "Check host system timer stability.",
         metrics={"delta_ms": round(delta_ms, 3)},
     )
 
 
-def _check_output_dir(output_dir: Path) -> PreflightCheck:
+def check_output_dir(output_dir: Path) -> PreflightCheck:
+    """Verify output root is writable and free of symlinks (required by LeRobot/RoboData)."""
     try:
         resolved = Path(output_dir)
         resolved.mkdir(parents=True, exist_ok=True)
@@ -156,9 +161,9 @@ def _check_output_dir(output_dir: Path) -> PreflightCheck:
                     title="Output Directory Writable & Symlink-Free",
                     passed=False,
                     summary=f"Symlink found in output root: {entry.name}",
-                    remediation="Use a clean directory without symlinks (required by LeRobot/RoboData).",
+                    remediation="Use a clean directory without symlinks.",
                 )
-        probe_file = resolved / f".preflight_probe_{time.monotonic_ns()}.tmp"
+        probe_file = resolved / f".preflight_probe_{time.perf_counter_ns()}.tmp"
         probe_file.write_bytes(b"ok")
         probe_file.unlink()
         return PreflightCheck(
@@ -178,25 +183,25 @@ def _check_output_dir(output_dir: Path) -> PreflightCheck:
         )
 
 
-def _check_disk_headroom(
-    output_dir: Path,
-    *,
-    min_free_mb: float,
-    force_fail: bool = False,
+def check_disk_headroom(
+    output_dir: Path, *, min_free_mb: float, force_fail: bool = False
 ) -> PreflightCheck:
+    """Verify free disk headroom exceeds minimum threshold."""
     try:
-        usage = shutil.disk_usage(output_dir if output_dir.exists() else output_dir.parent)
+        target = output_dir if output_dir.exists() else output_dir.parent
+        usage = shutil.disk_usage(target)
         free_mb = 12.0 if force_fail else usage.free / (1024 * 1024)
         ok = free_mb >= min_free_mb
+        msg = (
+            f"{free_mb:.0f} MB free (threshold {min_free_mb:.0f} MB)"
+            if ok
+            else f"Insufficient free disk: {free_mb:.1f} MB < {min_free_mb:.0f} MB"
+        )
         return PreflightCheck(
             check_id="disk_headroom",
             title="Disk Space Headroom",
             passed=ok,
-            summary=(
-                f"{free_mb:.0f} MB free (threshold {min_free_mb:.0f} MB)"
-                if ok
-                else f"Insufficient free disk: {free_mb:.1f} MB < {min_free_mb:.0f} MB"
-            ),
+            summary=msg,
             remediation="" if ok else "Free disk space or choose another target drive.",
             metrics={"free_mb": round(free_mb, 1), "min_free_mb": min_free_mb},
         )
@@ -210,23 +215,24 @@ def _check_disk_headroom(
         )
 
 
-def _check_video_encoder(*, fps: int, force_fail: bool = False) -> PreflightCheck:
+def check_video_encoder(*, fps: int, force_fail: bool = False) -> PreflightCheck:
+    """Run an in-memory 2-frame PyAV H.264 encode/decode round-trip check."""
     if force_fail:
         return PreflightCheck(
             check_id="video_encoder_ready",
             title="PyAV H.264 Video Encoder",
             passed=False,
             summary="Injected C4 fault: video encoder unavailable",
-            remediation="Disable fault injection or verify PyAV/FFmpeg codec support.",
+            remediation="Disable fault injection or verify PyAV codec support.",
         )
     buf = io.BytesIO()
-    codec_used = "libx264"
+    codec = "libx264"
     try:
         with av.open(buf, mode="w", format="mp4") as container:
             try:
                 stream = container.add_stream("libx264", rate=fps)
             except Exception:
-                codec_used = "mpeg4"
+                codec = "mpeg4"
                 stream = container.add_stream("mpeg4", rate=fps)
             stream.width = 64
             stream.height = 64
@@ -236,20 +242,19 @@ def _check_video_encoder(*, fps: int, force_fail: bool = False) -> PreflightChec
             for idx in range(2):
                 frame = av.VideoFrame.from_ndarray(img, format="rgb24")
                 frame.pts = idx
-                for packet in stream.encode(frame):
-                    container.mux(packet)
-            for packet in stream.encode():
-                container.mux(packet)
+                for pkt in stream.encode(frame):
+                    container.mux(pkt)
+            for pkt in stream.encode():
+                container.mux(pkt)
         buf.seek(0)
         with av.open(buf, mode="r") as reader:
             decoded = sum(1 for _ in reader.decode(video=0))
-        ok = decoded == 2
         return PreflightCheck(
             check_id="video_encoder_ready",
             title="PyAV H.264 Video Encoder",
-            passed=ok,
-            summary=f"Codec {codec_used} yuv420p verified (2/2 frames round-trip)",
-            metrics={"codec": codec_used, "decoded_frames": decoded},
+            passed=decoded == 2,
+            summary=f"Codec {codec} yuv420p verified (2/2 frames round-trip)",
+            metrics={"codec": codec, "decoded_frames": decoded},
         )
     except Exception as exc:
         return PreflightCheck(
@@ -257,11 +262,12 @@ def _check_video_encoder(*, fps: int, force_fail: bool = False) -> PreflightChec
             title="PyAV H.264 Video Encoder",
             passed=False,
             summary=f"PyAV encode probe failed: {exc}",
-            remediation="Verify PyAV wheel installation and codec availability.",
+            remediation="Verify PyAV wheel installation.",
         )
 
 
-def _check_frame_rate_budget(sample_ms: float, *, fps: int, adapter_ok: bool) -> PreflightCheck:
+def check_frame_rate_budget(sample_ms: float, *, fps: int, adapter_ok: bool) -> PreflightCheck:
+    """Verify single-step hardware sampling fits within 85% of target frame period."""
     budget_ms = 1000.0 / float(max(1, fps))
     if not adapter_ok:
         return PreflightCheck(
@@ -280,37 +286,4 @@ def _check_frame_rate_budget(sample_ms: float, *, fps: int, adapter_ok: bool) ->
         summary=f"Sample {sample_ms:.2f} ms <= 85% of {budget_ms:.2f} ms budget ({fps} Hz)",
         remediation="" if ok else "Lower target FPS or camera resolution.",
         metrics={"sample_ms": round(sample_ms, 3), "budget_ms": round(budget_ms, 2)},
-    )
-
-
-def run_preflight(
-    adapter: HardwareAdapter,
-    *,
-    output_dir: Path,
-    min_free_mb: float = 256.0,
-    inject_disk_low: bool = False,
-    inject_encoder_fail: bool = False,
-) -> PreflightReport:
-    """Execute all 6 deterministic preflight checks and return a bound PreflightReport."""
-    info = adapter.info()
-    adapter_check, sample_ms = _check_adapter(adapter)
-    checks = (
-        adapter_check,
-        _check_clock_monotonic(),
-        _check_output_dir(output_dir),
-        _check_disk_headroom(output_dir, min_free_mb=min_free_mb, force_fail=inject_disk_low),
-        _check_video_encoder(fps=info.fps, force_fail=inject_encoder_fail),
-        _check_frame_rate_budget(sample_ms, fps=info.fps, adapter_ok=adapter_check.passed),
-    )
-    fingerprint = compute_config_fingerprint(
-        adapter_id=info.adapter_id,
-        fps=info.fps,
-        output_dir=output_dir,
-        camera_keys=tuple(c.key for c in info.cameras),
-    )
-    return PreflightReport(
-        passed=all(c.passed for c in checks),
-        checked_at_iso=datetime.now(timezone.utc).isoformat(),
-        config_fingerprint=fingerprint,
-        checks=checks,
     )

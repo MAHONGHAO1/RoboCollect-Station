@@ -31,9 +31,9 @@ export default defineConfig(({ mode }) => {
         include: ['src/**/*.{ts,tsx}'],
         exclude: ['src/main.tsx', 'src/testSetup.ts', 'src/**/*.test.{ts,tsx}'],
         thresholds: {
-          lines: 70,
-          functions: 70,
-          statements: 70,
+          lines: 80,
+          functions: 80,
+          statements: 80,
         },
       },
     },

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
-from pathlib import Path
+import contextlib
 import sys
 import time
-from typing import Iterator
+from collections.abc import Iterator
+from pathlib import Path
+
+from .paths import SessionPaths
 
 
 def _acquire_os_lock(fd: int) -> None:
@@ -31,12 +33,12 @@ def _release_os_lock(fd: int) -> None:
         fcntl.flock(fd, fcntl.LOCK_UN)
 
 
-@contextmanager
+@contextlib.contextmanager
 def dataset_lock(dataset_root: Path, *, timeout_s: float = 10.0) -> Iterator[None]:
-    """Acquire an exclusive per-dataset filesystem lock without using Unix-only fcntl on Windows."""
-    root = Path(dataset_root)
-    root.mkdir(parents=True, exist_ok=True)
-    lock_path = root / ".robocollect.lock"
+    """Acquire an exclusive per-dataset filesystem lock without Unix-only fcntl on Windows."""
+    paths = SessionPaths.from_raw(dataset_root)
+    paths.ensure_root()
+    lock_path = paths.lock_file
     handle = lock_path.open("a+b")
     if handle.tell() == 0:
         handle.write(b"0")
@@ -57,9 +59,7 @@ def dataset_lock(dataset_root: Path, *, timeout_s: float = 10.0) -> Iterator[Non
         yield
     finally:
         if acquired:
-            try:
+            with contextlib.suppress(OSError):
                 handle.seek(0)
                 _release_os_lock(handle.fileno())
-            except OSError:
-                pass
         handle.close()

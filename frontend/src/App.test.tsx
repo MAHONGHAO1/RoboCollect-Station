@@ -5,9 +5,13 @@ import { StaticEdgeSimulator } from './demo/StaticEdgeSimulator';
 import { cockpitApi } from './cockpit/api';
 
 describe('RoboCollect Edge Cockpit UI', () => {
-  it('walks through preflight, recording, chaos C2/C3/C4/C5, recovery, and RoboData handoff via StaticEdgeSimulator', async () => {
+  it('walks through preflight, recording, teleop, chaos C1-C6, recovery, and RoboData handoff', async () => {
     const sim = new StaticEdgeSimulator();
     vi.spyOn(cockpitApi, 'getState').mockImplementation(async () => sim.snapshot());
+    const cfgSpy = vi.spyOn(cockpitApi, 'updateConfig').mockImplementation(async (patch) => {
+      return sim.configure(patch);
+    });
+    const ctrlSpy = vi.spyOn(cockpitApi, 'sendControl').mockImplementation(async () => {});
     vi.spyOn(cockpitApi, 'runPreflight').mockImplementation(async () => sim.runPreflight());
     vi.spyOn(cockpitApi, 'startRecording').mockImplementation(async (t) => sim.startRecording(t));
     vi.spyOn(cockpitApi, 'stopRecording').mockImplementation(async () => sim.stopRecording());
@@ -22,11 +26,41 @@ describe('RoboCollect Edge Cockpit UI', () => {
 
     render(<App />);
 
-    // Initial state IDLE, start button blocked by preflight gate
     await waitFor(() => {
       expect(screen.getByTestId('session-state-badge')).toHaveTextContent('IDLE');
     });
     expect(screen.getByTestId('start-recording-btn')).toBeDisabled();
+
+    // Adapter selection & task prompt editing
+    fireEvent.change(screen.getByTestId('adapter-select'), { target: { value: 'synthetic' } });
+    await waitFor(() => expect(cfgSpy).toHaveBeenCalledWith({ adapter_id: 'synthetic' }));
+
+    fireEvent.change(screen.getByLabelText(/Task Prompt|当前录制任务描述/), {
+      target: { value: 'grasp_blue_block' },
+    });
+
+    // Interactive teleop: all 4 nudge buttons + global WASD/Arrow shortcuts
+    fireEvent.click(screen.getByLabelText('Nudge Up'));
+    fireEvent.click(screen.getByLabelText('Nudge Down'));
+    fireEvent.click(screen.getByLabelText('Nudge Left'));
+    fireEvent.click(screen.getByLabelText('Nudge Right'));
+    fireEvent.keyDown(window, { key: 'w' });
+    fireEvent.keyDown(window, { key: 'a' });
+    fireEvent.keyDown(window, { key: 's' });
+    fireEvent.keyDown(window, { key: 'd' });
+    fireEvent.keyDown(window, { key: 'ArrowUp' });
+    expect(ctrlSpy).toHaveBeenCalledWith(0, 1);
+    expect(ctrlSpy).toHaveBeenCalledWith(-1, 0);
+
+    // C1 + C2 toggles
+    fireEvent.click(screen.getByTestId('chaos-c1-toggle'));
+    fireEvent.click(screen.getByTestId('chaos-c2-toggle'));
+    await waitFor(() => {
+      expect(screen.getByTestId('chaos-c1-toggle')).toBeChecked();
+      expect(screen.getByTestId('chaos-c2-toggle')).toBeChecked();
+    });
+    fireEvent.click(screen.getByTestId('chaos-c1-toggle'));
+    fireEvent.click(screen.getByTestId('chaos-c2-toggle'));
 
     // C4: Block preflight with low-disk injection
     fireEvent.click(screen.getByTestId('chaos-c4-toggle'));
@@ -100,12 +134,33 @@ describe('RoboCollect Edge Cockpit UI', () => {
       expect(screen.getByTestId('session-state-badge')).toHaveTextContent('IDLE');
     });
 
-    // Theme & language toggles work cleanly
+    // Theme & language toggles
     fireEvent.click(screen.getByLabelText('Toggle theme'));
     expect(document.documentElement.classList.contains('dark')).toBe(true);
     fireEvent.click(screen.getByLabelText('Toggle language'));
     expect(screen.getByText('Run 6-Point Preflight')).toBeInTheDocument();
 
+    sim.dispose();
+  });
+
+  it('switches MuJoCo environment via sim-env-select when env_options are present', async () => {
+    const sim = new StaticEdgeSimulator();
+    const base = sim.snapshot();
+    base.adapter = {
+      ...base.adapter,
+      adapter_id: 'gymnasium_sim',
+      label: 'Gymnasium MuJoCo (Reacher-v5)',
+      env_options: ['Reacher-v5', 'Pusher-v5'],
+      active_env: 'Reacher-v5',
+    };
+    vi.spyOn(cockpitApi, 'getState').mockResolvedValue(base);
+    const cfgSpy = vi.spyOn(cockpitApi, 'updateConfig').mockResolvedValue(base);
+    vi.spyOn(cockpitApi, 'subscribeTelemetry').mockReturnValue(() => {});
+
+    render(<App />);
+    const envSelect = await screen.findByTestId('sim-env-select');
+    fireEvent.change(envSelect, { target: { value: 'Pusher-v5' } });
+    await waitFor(() => expect(cfgSpy).toHaveBeenCalledWith({ env_id: 'Pusher-v5' }));
     sim.dispose();
   });
 });

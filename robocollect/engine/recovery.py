@@ -1,22 +1,20 @@
-"""Crash recovery & orphan staging quarantine to guarantee zero dataset corruption."""
+"""Crash recovery & orphan staging quarantine using single-source SessionPaths."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import shutil
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from .file_lock import dataset_lock
-
-STAGING_DIR_NAME = ".robocollect_staging"
-QUARANTINE_DIR_NAME = ".robocollect_quarantine"
+from .paths import SessionPaths
 
 
 def list_quarantined_runs(dataset_root: Path) -> list[dict[str, Any]]:
     """Read-only list of previously quarantined crashed runs."""
-    qroot = Path(dataset_root) / QUARANTINE_DIR_NAME
+    qroot = SessionPaths.from_raw(dataset_root).quarantine_root
     if not qroot.is_dir():
         return []
     entries: list[dict[str, Any]] = []
@@ -32,43 +30,43 @@ def list_quarantined_runs(dataset_root: Path) -> list[dict[str, Any]]:
 
 def list_pending_staging(dataset_root: Path) -> list[str]:
     """Return names of uncommitted staging directories currently present on disk."""
-    sroot = Path(dataset_root) / STAGING_DIR_NAME
+    sroot = SessionPaths.from_raw(dataset_root).staging_root
     if not sroot.is_dir():
         return []
     return sorted(p.name for p in sroot.iterdir() if p.is_dir())
 
 
+def _read_wal_safe(staging_run: Path) -> dict[str, Any]:
+    wal_path = staging_run / "wal.json"
+    if not wal_path.is_file():
+        return {}
+    try:
+        data = json.loads(wal_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {"raw_wal_corrupt": True}
+    except (OSError, ValueError):
+        return {"raw_wal_corrupt": True}
+
+
 def recover_orphan_staging(
-    dataset_root: Path,
-    *,
-    reason: str = "crash_recovery",
+    dataset_root: Path, *, reason: str = "crash_recovery"
 ) -> dict[str, Any]:
-    """Move all uncommitted staging runs into quarantine with structured audit reports."""
-    root = Path(dataset_root)
-    sroot = root / STAGING_DIR_NAME
-    qroot = root / QUARANTINE_DIR_NAME
+    """Move uncommitted staging runs into quarantine with structured audit reports."""
+    paths = SessionPaths.from_raw(dataset_root)
     recovered: list[dict[str, Any]] = []
 
-    with dataset_lock(root):
-        if not sroot.is_dir():
+    with dataset_lock(paths.root):
+        if not paths.staging_root.is_dir():
             return {"recovered_count": 0, "runs": [], "dataset_clean": True}
-        qroot.mkdir(parents=True, exist_ok=True)
-        for staging_run in sorted(sroot.iterdir()):
+        paths.quarantine_root.mkdir(parents=True, exist_ok=True)
+        for staging_run in sorted(paths.staging_root.iterdir()):
             if not staging_run.is_dir():
                 continue
-            wal_path = staging_run / "wal.json"
-            wal_data: dict[str, Any] = {}
-            if wal_path.is_file():
-                try:
-                    wal_data = json.loads(wal_path.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    wal_data = {"raw_wal_corrupt": True}
-
-            dest = qroot / staging_run.name
+            wal_data = _read_wal_safe(staging_run)
+            dest = paths.quarantine_root / staging_run.name
             if dest.exists():
-                dest = qroot / f"{staging_run.name}_{int(datetime.now(timezone.utc).timestamp())}"
+                suffix = int(datetime.now(timezone.utc).timestamp())
+                dest = paths.quarantine_root / f"{staging_run.name}_{suffix}"
             shutil.move(str(staging_run), str(dest))
-
             files = sorted(
                 p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()
             )
@@ -80,13 +78,8 @@ def recover_orphan_staging(
                 "files_preserved": files,
             }
             (dest / "quarantine_report.json").write_text(
-                json.dumps(report, indent=2, ensure_ascii=False) + "\n",
-                encoding="utf-8",
+                json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
             )
             recovered.append(report)
 
-    return {
-        "recovered_count": len(recovered),
-        "runs": recovered,
-        "dataset_clean": True,
-    }
+    return {"recovered_count": len(recovered), "runs": recovered, "dataset_clean": True}
