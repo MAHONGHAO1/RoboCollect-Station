@@ -41,8 +41,16 @@ class ChaosPatchRequest(BaseModel):
 
 
 class ControlInputRequest(BaseModel):
-    dx: float = Field(default=0.0, ge=-1.0, le=1.0)
-    dy: float = Field(default=0.0, ge=-1.0, le=1.0)
+    dx: float | None = Field(default=None, ge=-1.0, le=1.0)
+    dy: float | None = Field(default=None, ge=-1.0, le=1.0)
+    dz: float | None = Field(default=None, ge=-1.0, le=1.0)
+    target_x: float | None = None
+    target_y: float | None = None
+    target_z: float | None = None
+    gripper: float | None = Field(default=None, ge=0.0, le=1.0)
+    mode: str | None = None
+    arm: str | None = None
+    reset: bool | None = None
 
 
 def _safe_output_path(raw: str) -> Path:
@@ -198,7 +206,8 @@ def _register_ops_routes(router: APIRouter, controller: EdgeSessionController) -
 
     @router.post("/api/control")
     def post_control(req: ControlInputRequest) -> dict[str, Any]:
-        controller.send_control_input({"dx": req.dx, "dy": req.dy})
+        payload = {k: v for k, v in req.model_dump().items() if v is not None}
+        controller.send_control_input(payload)
         return {"ok": True}
 
     @router.post("/api/handoff/robodata")

@@ -55,7 +55,7 @@ class EdgeSessionController:
         self._chaos = ChaosConfig()
         self._faults, self._c1_hook = build_default_fault_pipeline(self._chaos)
         self._telemetry = TelemetryHub(
-            target_fps=self._cfg.fps, queue_capacity=self._cfg.queue_capacity
+            target_fps=self._adapter.info().fps, queue_capacity=self._cfg.queue_capacity
         )
         self._writer: IsolatedWriterHandle | None = None
         self._capture_thread: threading.Thread | None = None
@@ -119,6 +119,7 @@ class EdgeSessionController:
             )
             if self._adapter is not old_adapter:
                 self._latest_step = None
+                self._telemetry.reset(target_fps=self._adapter.info().fps)
             if hw_changed:
                 self._sm.invalidate_preflight(reason="hardware_or_io_config_changed")
             return self.snapshot()
@@ -143,7 +144,7 @@ class EdgeSessionController:
             self._log_incident("chaos_c3", f"Injected SIGKILL on writer pid={pid}")
             return {"killed": True, "pid": pid}
 
-    def send_control_input(self, command: dict[str, float]) -> None:
+    def send_control_input(self, command: dict[str, Any]) -> None:
         with self._lock:
             self._adapter.set_control_input(command)
 
@@ -186,7 +187,7 @@ class EdgeSessionController:
             self._active_episode_index = job.allocation.episode_index
             self._stop_event.clear()
             self._faults.reset_for_run()
-            self._telemetry.reset(target_fps=self._cfg.fps, writer_pid=pid)
+            self._telemetry.reset(target_fps=self._adapter.info().fps, writer_pid=pid)
             self._sm.transition(SessionState.RECORDING, reason="recording_started")
             self._spawn_capture_thread(run_id, writer)
             return {
@@ -203,7 +204,7 @@ class EdgeSessionController:
 
     def _spawn_capture_thread(self, run_id: str, writer: IsolatedWriterHandle) -> None:
         kwargs = {
-            "fps": self._cfg.fps, "adapter": self._adapter, "writer": writer,
+            "fps": self._adapter.info().fps, "adapter": self._adapter, "writer": writer,
             "faults": self._faults, "sm": self._sm, "telemetry": self._telemetry,
             "stop_event": self._stop_event, "on_step": self._set_latest_step,
             "log_incident": self._log_incident,
@@ -261,14 +262,18 @@ class EdgeSessionController:
                 self._log_incident("discard", f"Discarded episode #{res['episode_index']}")
             return res
 
-    def latest_preview_jpegs(self, *, max_width: int = 384, quality: int = 72) -> dict[str, bytes]:
+    def latest_preview_jpegs(self, *, max_width: int = 480, quality: int = 76) -> dict[str, bytes]:
         step = self._latest_step
-        if step is None:
+        should_advance = step is None or self._sm.state in (SessionState.IDLE, SessionState.ARMED)
+        if should_advance:
             with self._lock:
-                if self._adapter.info().available:
+                if self._adapter.info().available and self._sm.state in (
+                    SessionState.IDLE,
+                    SessionState.ARMED,
+                ):
                     self._preview_tick += 1
                     step = self._adapter.read_step(
-                        self._preview_tick, self._preview_tick / float(self._cfg.fps)
+                        self._preview_tick, self._preview_tick / float(max(1, self._cfg.fps))
                     )
                     self._latest_step = step
         return encode_preview_jpegs(step, max_width=max_width, quality=quality)

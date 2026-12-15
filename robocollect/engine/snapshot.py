@@ -55,6 +55,7 @@ def build_session_snapshot(
         "telemetry_history": telemetry.history(),
         "camera_status": cam_status,
         "joint_preview": joints,
+        "scene_3d": dict(latest_step.extras) if latest_step is not None else {},
         "episodes": sink.list_episodes(cfg.paths.root),
         "quarantined_runs": list_quarantined_runs(cfg.paths.root),
         "incidents": incidents,

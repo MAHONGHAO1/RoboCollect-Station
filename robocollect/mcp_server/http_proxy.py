@@ -89,8 +89,13 @@ class RemoteHttpBackend(SessionBackend):
         result: dict[str, Any] = self._request("POST", "/api/config", body)
         return result
 
-    def send_control(self, dx: float, dy: float) -> dict[str, Any]:
-        result: dict[str, Any] = self._request("POST", "/api/control", {"dx": dx, "dy": dy})
+    def send_control(
+        self, dx: float = 0.0, dy: float = 0.0, extra: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"dx": dx, "dy": dy}
+        if extra:
+            payload.update(extra)
+        result: dict[str, Any] = self._request("POST", "/api/control", payload)
         return result
 
     def run_preflight(self) -> dict[str, Any]:

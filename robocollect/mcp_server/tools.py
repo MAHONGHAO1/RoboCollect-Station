@@ -30,6 +30,7 @@ def _compact_snapshot(snap: dict[str, Any], mode_label: str) -> dict[str, Any]:
         "preflight_failed_ids": (snap.get("preflight") or {}).get("failed_ids", []),
         "chaos": snap.get("chaos"),
         "telemetry": snap.get("telemetry"),
+        "scene_3d": snap.get("scene_3d") or {},
         "episodes_count": len(snap.get("episodes") or []),
         "episodes": snap.get("episodes"),
         "quarantined_runs": snap.get("quarantined_runs"),
@@ -67,8 +68,9 @@ def _register_read_and_config_tools(
     @mcp.tool(
         name="configure_session",
         description=(
-            "Configure adapter (synthetic, webcam, gymnasium_sim), MuJoCo env_id, sink, "
-            "fps, task_prompt, output_dir, or send teleop nudge."
+            "Configure adapter (mujoco_arm, synthetic, webcam, gymnasium_sim), robot/env_id "
+            "(franka_panda, so_arm100, aloha_bimanual), sink, fps, task_prompt, output_dir, "
+            "or send 3D IK teleoperation commands."
         ),
         annotations=_MUTATE_SAFE,
     )
@@ -81,6 +83,9 @@ def _register_read_and_config_tools(
         output_dir: str | None = None,
         control_dx: float | None = None,
         control_dy: float | None = None,
+        control_dz: float | None = None,
+        gripper: float | None = None,
+        control_mode: str | None = None,
     ) -> dict[str, Any]:
         has_cfg = any(
             v is not None for v in (adapter_id, env_id, sink_id, fps, task_prompt, output_dir)
@@ -97,8 +102,17 @@ def _register_read_and_config_tools(
             if has_cfg
             else backend.snapshot()
         )
-        if control_dx is not None or control_dy is not None:
-            backend.send_control(float(control_dx or 0.0), float(control_dy or 0.0))
+        extra = {
+            k: v
+            for k, v in {
+                "dz": control_dz,
+                "gripper": gripper,
+                "mode": control_mode,
+            }.items()
+            if v is not None
+        }
+        if control_dx is not None or control_dy is not None or extra:
+            backend.send_control(float(control_dx or 0.0), float(control_dy or 0.0), extra=extra)
         return _compact_snapshot(snap, backend.mode_label)
 
     @mcp.tool(

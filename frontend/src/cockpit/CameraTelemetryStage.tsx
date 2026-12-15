@@ -1,7 +1,16 @@
 import { Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Camera, Cpu } from 'lucide-react';
+import { Group, Panel, Separator } from 'react-resizable-panels';
 import { pickText, type Lang } from './i18n';
+import { Viewport3D } from './sim3d/Viewport3D';
 import { TelemetryChart } from './TelemetryChart';
-import type { AdapterInfo, PreflightReport, SessionState, TelemetryPoint } from './types';
+import type {
+  AdapterInfo,
+  PreflightReport,
+  Scene3DState,
+  SessionState,
+  TeleopCommand,
+  TelemetryPoint,
+} from './types';
 
 interface CameraTelemetryStageProps {
   lang: Lang;
@@ -11,11 +20,11 @@ interface CameraTelemetryStageProps {
   cameraStatus: Record<string, string>;
   frames: Record<string, string>;
   jointPreview: number[];
+  scene3d?: Scene3DState;
   telemetry: TelemetryPoint;
   history: TelemetryPoint[];
-  episodesCount: number;
-  hasChaosTriggered: boolean;
   onNudgeControl: (dx: number, dy: number) => void;
+  onTeleopCommand: (cmd: TeleopCommand) => void;
 }
 
 export function CameraTelemetryStage({
@@ -26,266 +35,266 @@ export function CameraTelemetryStage({
   cameraStatus,
   frames,
   jointPreview,
+  scene3d,
   telemetry,
   history,
-  episodesCount,
-  hasChaosTriggered,
   onNudgeControl,
+  onTeleopCommand,
 }: CameraTelemetryStageProps) {
   const ts = history.map((p) => p.ts_s);
   const fpsSeries = history.map((p) => p.actual_fps);
   const qSeries = history.map((p) => p.queue_depth);
   const rssSeries = history.map((p) => p.writer_rss_mb || p.parent_rss_mb);
   const latSeries = history.map((p) => p.step_latency_ms);
-
-  const steps = [
-    {
-      num: '1',
-      done: Boolean(preflight?.passed),
-      label: pickText(lang, '通过 6 项班前体检', 'Pass 6-Point Preflight'),
-    },
-    {
-      num: '2',
-      done: episodesCount > 0,
-      label: pickText(lang, '录制标准 LeRobot v2.1 剧集', 'Record Clean LeRobot v2.1'),
-    },
-    {
-      num: '3',
-      done: hasChaosTriggered,
-      label: pickText(lang, '拨动故障注入看降级与恢复', 'Inject Edge Chaos & Recover'),
-    },
-    {
-      num: '4',
-      done: episodesCount > 0,
-      label: pickText(lang, '一键送入 RoboData 体检', 'Verify in RoboData'),
-    },
-  ];
+  const robotProfile = scene3d?.robot_profile || adapter.active_env || 'franka_panda';
+  const camCount = adapter.cameras.length;
 
   return (
-    <section className="flex-1 min-w-0 flex flex-col gap-3 overflow-y-auto pr-1">
-      {/* 3-Minute Guided Showcase Stepper */}
-      <div
-        className="rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
-        style={{ background: 'var(--bg-panel)', borderColor: 'var(--border-subtle)' }}
-      >
-        <div className="flex flex-wrap items-center gap-3">
-          {steps.map((s) => (
-            <div key={s.num} className="flex items-center gap-1.5 text-xs">
-              <span
-                className="mono inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold"
-                style={{
-                  background: s.done ? 'var(--ok-soft)' : 'var(--bg-muted)',
-                  color: s.done ? 'var(--ok)' : 'var(--fg-secondary)',
-                }}
-              >
-                {s.num}
-              </span>
-              <span style={{ color: s.done ? 'var(--fg-primary)' : 'var(--fg-secondary)' }}>
-                {s.label}
-              </span>
-            </div>
-          ))}
-        </div>
-        <span className="mono text-[11px]" style={{ color: 'var(--fg-muted)' }}>
-          writer pid={telemetry.writer_pid || 'idle'} · captured={telemetry.frames_captured} ·
-          written={telemetry.frames_written} · dropped={telemetry.frames_dropped}
-        </span>
-      </div>
-
-      {/* Explicit Preflight Failure Panel when blocked */}
+    <section className="h-full w-full flex flex-col overflow-hidden" style={{ background: 'var(--bg-canvas)' }}>
+      {/* Explicit Preflight Failure Banner when blocked */}
       {preflight && !preflight.passed && (
         <div
           data-testid="preflight-failure-banner"
-          className="rounded-xl border p-3 text-xs space-y-1.5"
+          className="px-3 py-1.5 border-b text-xs flex flex-wrap items-center gap-x-4 gap-y-1 shrink-0"
           style={{
             background: 'var(--danger-soft)',
             borderColor: 'var(--danger)',
             color: 'var(--danger)',
           }}
         >
-          <div className="font-semibold">
+          <span className="font-semibold">
             {pickText(lang, '班前体检未通过，录制门禁已锁定：', 'Preflight blocked — recording locked:')}
-          </div>
+          </span>
           {preflight.checks
             .filter((c) => !c.passed)
             .map((c) => (
-              <div key={c.check_id} className="mono">
-                • [{c.check_id}] {c.summary} {c.remediation ? `— ${c.remediation}` : ''}
-              </div>
+              <span key={c.check_id} className="mono text-[11px]">
+                [{c.check_id}] {c.summary}
+              </span>
             ))}
         </div>
       )}
 
-      {/* Multi-Camera Live Preview Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {adapter.cameras.map((cam) => {
-          const status = cameraStatus[cam.key] || 'ok';
-          const isBad = status !== 'ok';
-          const rawFrame = frames[cam.key];
-          const src = rawFrame
-            ? rawFrame.startsWith('data:')
-              ? rawFrame
-              : `data:image/jpeg;base64,${rawFrame}`
-            : '';
-          return (
-            <div
-              key={cam.key}
-              className="rounded-xl border overflow-hidden flex flex-col"
-              style={{
-                background: 'var(--bg-panel)',
-                borderColor: isBad ? 'var(--danger)' : 'var(--border-subtle)',
-              }}
-            >
+      {/* Vertical Foxglove/Rerun Split: Top Visual Stage (3D + Multi-Cam) / Bottom Oscilloscope & Joints */}
+      <Group orientation="vertical" className="flex-1 min-h-0">
+        <Panel defaultSize="67%" minSize="38%">
+          <Group orientation="horizontal" className="h-full w-full">
+            {/* Left Primary Viewport: Three.js 3D Digital Twin + Draggable IK Gizmo */}
+            <Panel defaultSize="54%" minSize="30%">
+              <Viewport3D
+                lang={lang}
+                robotProfile={robotProfile}
+                scene3d={scene3d}
+                onTeleopCommand={onTeleopCommand}
+              />
+            </Panel>
+
+            <Separator className="dock-separator-h" />
+
+            {/* Right Multi-Camera Optics Grid */}
+            <Panel defaultSize="46%" minSize="26%">
               <div
-                className="px-3 py-1.5 border-b flex items-center justify-between text-xs"
-                style={{ borderColor: 'var(--border-subtle)' }}
+                className="h-full w-full flex flex-col overflow-hidden"
+                style={{ background: 'var(--bg-viewport)' }}
               >
-                <span className="mono font-medium flex items-center gap-1.5 truncate">
-                  <Camera className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                  {cam.key.replace('observation.images.', '')}
-                </span>
-                <span
-                  className="mono text-[11px] px-1.5 py-0.5 rounded"
-                  style={{
-                    background: isBad ? 'var(--danger-soft)' : 'var(--ok-soft)',
-                    color: isBad ? 'var(--danger)' : 'var(--ok)',
-                  }}
+                <div
+                  className="px-2.5 py-1 border-b flex items-center justify-between text-[11px] shrink-0"
+                  style={{ background: 'var(--bg-panel)', borderColor: 'var(--border-subtle)' }}
                 >
-                  {isBad ? 'DROPPED' : `${cam.width}x${cam.height} @ ${cam.fps}Hz`}
-                </span>
-              </div>
-              <div className="aspect-[4/3] bg-slate-950 flex items-center justify-center relative">
-                {src ? (
-                  <img
-                    src={src}
-                    alt={cam.key}
-                    className="w-full h-full object-contain"
-                  />
-                ) : (
-                  <span className="mono text-xs text-slate-400">
-                    {pickText(lang, '等待实时预览帧...', 'Awaiting live preview frame...')}
+                  <span className="mono font-medium flex items-center gap-1.5">
+                    <Camera className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                    {pickText(lang, `多路同步光学相机 (${camCount})`, `Multi-Camera Optics (${camCount})`)}
                   </span>
-                )}
+                  <span className="mono text-[10px]" style={{ color: 'var(--fg-muted)' }}>
+                    pid={telemetry.writer_pid || 'idle'} · cap={telemetry.frames_captured} · drop={telemetry.frames_dropped}
+                  </span>
+                </div>
+
+                <div
+                  className={`flex-1 min-h-0 p-1.5 grid gap-1.5 overflow-hidden ${
+                    camCount >= 3 ? 'grid-cols-2 grid-rows-2' : camCount === 2 ? 'grid-cols-1 grid-rows-2' : 'grid-cols-1'
+                  }`}
+                >
+                  {adapter.cameras.map((cam, idx) => {
+                    const status = cameraStatus[cam.key] || 'ok';
+                    const isBad = status !== 'ok';
+                    const rawFrame = frames[cam.key];
+                    const src = rawFrame
+                      ? rawFrame.startsWith('data:')
+                        ? rawFrame
+                        : `data:image/jpeg;base64,${rawFrame}`
+                      : '';
+                    const spanFull = camCount === 3 && idx === 0 ? 'col-span-2' : '';
+                    return (
+                      <div
+                        key={cam.key}
+                        className={`relative rounded border overflow-hidden flex items-center justify-center min-h-0 ${spanFull}`}
+                        style={{
+                          background: '#05070a',
+                          borderColor: isBad ? 'var(--danger)' : 'var(--border-subtle)',
+                        }}
+                      >
+                        {src ? (
+                          <img src={src} alt={cam.key} className="w-full h-full object-contain" />
+                        ) : (
+                          <span className="mono text-[11px] text-slate-500">
+                            {pickText(lang, '等待相机帧...', 'Awaiting stream...')}
+                          </span>
+                        )}
+                        <div className="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between pointer-events-none">
+                          <span
+                            className="mono text-[10px] px-1.5 py-0.5 rounded"
+                            style={{ background: 'rgba(11,13,16,0.8)', color: '#e6eaf0' }}
+                          >
+                            {cam.key.replace('observation.images.', '')}
+                          </span>
+                          <span
+                            className="mono text-[10px] px-1.5 py-0.5 rounded"
+                            style={{
+                              background: isBad ? 'var(--danger)' : 'rgba(11,13,16,0.8)',
+                              color: isBad ? '#fff' : '#10b981',
+                            }}
+                          >
+                            {isBad ? 'DROPPED' : `${cam.width}×${cam.height} · ${cam.fps}Hz`}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </Panel>
+          </Group>
+        </Panel>
+
+        <Separator className="dock-separator-v" />
+
+        {/* Bottom Dock: 4-Channel uPlot Oscilloscope + Named Joint Gauges + Nudge Pad */}
+        <Panel defaultSize="33%" minSize="22%">
+          <div className="h-full w-full flex flex-col overflow-hidden" style={{ background: 'var(--bg-panel)' }}>
+            <div className="grid grid-cols-2 lg:grid-cols-4 border-b shrink-0" style={{ borderColor: 'var(--border-subtle)' }}>
+              <TelemetryChart
+                title={pickText(lang, '采集帧率', 'Capture FPS')}
+                unit="Hz"
+                color="#38bdf8"
+                timestamps={ts}
+                values={fpsSeries}
+                latestValue={telemetry.actual_fps}
+                subtitle={`target=${telemetry.target_fps}Hz · ${state}`}
+              />
+              <TelemetryChart
+                title={pickText(lang, '有界写盘队列', 'IPC Queue')}
+                unit={`/${telemetry.queue_capacity}`}
+                color="#f59e0b"
+                timestamps={ts}
+                values={qSeries}
+                latestValue={telemetry.queue_depth}
+                subtitle={`peak=${telemetry.max_queue_depth} · drop=${telemetry.frames_dropped}`}
+              />
+              <TelemetryChart
+                title={pickText(lang, '写盘进程内存', 'Writer RSS')}
+                unit="MB"
+                color="#10b981"
+                timestamps={ts}
+                values={rssSeries}
+                latestValue={telemetry.writer_rss_mb || telemetry.parent_rss_mb}
+                subtitle={`parent=${telemetry.parent_rss_mb.toFixed(1)}MB · cpu=${telemetry.writer_cpu_pct}%`}
+              />
+              <TelemetryChart
+                title={pickText(lang, '单步采集延迟', 'Step Latency')}
+                unit="ms"
+                color="#f43f5e"
+                timestamps={ts}
+                values={latSeries}
+                latestValue={telemetry.step_latency_ms}
+                subtitle={`budget=${(1000 / Math.max(1, telemetry.target_fps)).toFixed(1)}ms`}
+              />
+            </div>
+
+            {/* Named Joint Telemetry Strip + Interactive Nudge Pad */}
+            <div className="flex-1 min-h-0 px-3 py-1.5 flex items-center justify-between gap-3 overflow-y-auto">
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium mb-1" style={{ color: 'var(--fg-secondary)' }}>
+                  <Activity className="w-3 h-3" style={{ color: 'var(--accent)' }} />
+                  {pickText(lang, `关节实时遥测 (${adapter.state_dim}-DOF · rad)`, `Joint Telemetry (${adapter.state_dim}-DOF · rad)`)}
+                </div>
+                <div className="grid grid-cols-4 sm:grid-cols-7 gap-1">
+                  {adapter.joint_names.slice(0, 14).map((name, idx) => {
+                    const val = jointPreview[idx] ?? 0;
+                    const pct = Math.max(4, Math.min(96, 50 + val * 15));
+                    return (
+                      <div
+                        key={name}
+                        className="rounded border px-1.5 py-0.5"
+                        style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+                      >
+                        <div className="flex items-center justify-between gap-1 text-[9px] mono">
+                          <span className="truncate" style={{ color: 'var(--fg-muted)' }}>
+                            {name.replace('panda_', 'j_').replace('left_', 'L_').replace('right_', 'R_')}
+                          </span>
+                          <span className="font-semibold" style={{ color: 'var(--fg-primary)' }}>
+                            {val.toFixed(2)}
+                          </span>
+                        </div>
+                        <div className="h-1 mt-0.5 rounded-sm overflow-hidden" style={{ background: 'var(--bg-muted)' }}>
+                          <div className="h-full" style={{ width: `${pct}%`, background: 'var(--accent)' }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0 pl-2 border-l" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="flex flex-col items-center gap-0.5">
+                  <span className="text-[9px] mono flex items-center gap-1" style={{ color: 'var(--fg-muted)' }}>
+                    <Cpu className="w-2.5 h-2.5" />
+                    XY
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Nudge Up"
+                    onClick={() => onNudgeControl(0, 1)}
+                    className="p-1 rounded border cursor-pointer"
+                    style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
+                  >
+                    <ArrowUp className="w-3 h-3" />
+                  </button>
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      aria-label="Nudge Left"
+                      onClick={() => onNudgeControl(-1, 0)}
+                      className="p-1 rounded border cursor-pointer"
+                      style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
+                    >
+                      <ArrowLeft className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Nudge Down"
+                      onClick={() => onNudgeControl(0, -1)}
+                      className="p-1 rounded border cursor-pointer"
+                      style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
+                    >
+                      <ArrowDown className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Nudge Right"
+                      onClick={() => onNudgeControl(1, 0)}
+                      className="p-1 rounded border cursor-pointer"
+                      style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
+                    >
+                      <ArrowRight className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
-          );
-        })}
-      </div>
-
-      {/* Real-Time uPlot Steady-State Telemetry Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-        <TelemetryChart
-          title={pickText(lang, '采集帧率', 'Capture FPS')}
-          unit="Hz"
-          color="#4338ca"
-          timestamps={ts}
-          values={fpsSeries}
-          latestValue={telemetry.actual_fps}
-          subtitle={`target=${telemetry.target_fps} Hz · state=${state}`}
-        />
-        <TelemetryChart
-          title={pickText(lang, '有界写盘队列', 'Bounded IPC Queue')}
-          unit={`/${telemetry.queue_capacity}`}
-          color="#b45309"
-          timestamps={ts}
-          values={qSeries}
-          latestValue={telemetry.queue_depth}
-          subtitle={`peak=${telemetry.max_queue_depth} · dropped=${telemetry.frames_dropped}`}
-        />
-        <TelemetryChart
-          title={pickText(lang, '写盘子进程内存', 'Writer Subprocess RSS')}
-          unit="MB"
-          color="#15803d"
-          timestamps={ts}
-          values={rssSeries}
-          latestValue={telemetry.writer_rss_mb || telemetry.parent_rss_mb}
-          subtitle={`parent=${telemetry.parent_rss_mb.toFixed(1)} MB · cpu=${telemetry.writer_cpu_pct}%`}
-        />
-        <TelemetryChart
-          title={pickText(lang, '单步采集延迟', 'Step Latency')}
-          unit="ms"
-          color="#be123c"
-          timestamps={ts}
-          values={latSeries}
-          latestValue={telemetry.step_latency_ms}
-          subtitle={`budget=${(1000 / Math.max(1, telemetry.target_fps)).toFixed(1)} ms`}
-        />
-      </div>
-
-      {/* Joint Vector Monitor + Interactive Teleop Nudge Pad */}
-      <div
-        className="rounded-xl border p-3 flex flex-wrap items-center justify-between gap-3"
-        style={{ background: 'var(--bg-panel)', borderColor: 'var(--border-subtle)' }}
-      >
-        <div className="flex-1 min-w-[240px]">
-          <div className="flex items-center gap-1.5 text-xs font-medium mb-2">
-            <Activity className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-            {pickText(lang, `实时关节状态 (${adapter.state_dim}-DOF)`, `Live Joint State (${adapter.state_dim}-DOF)`)}
           </div>
-          <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">
-            {adapter.joint_names.slice(0, 12).map((name, idx) => {
-              const val = jointPreview[idx] ?? 0;
-              return (
-                <div
-                  key={name}
-                  className="rounded border px-2 py-1"
-                  style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
-                >
-                  <div className="text-[10px] truncate" style={{ color: 'var(--fg-muted)' }}>
-                    {name.replace('left_', 'L_').replace('right_', 'R_')}
-                  </div>
-                  <div className="mono text-xs font-semibold">{val.toFixed(2)}</div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="flex flex-col items-center gap-1 shrink-0">
-          <span className="text-[11px] flex items-center gap-1" style={{ color: 'var(--fg-muted)' }}>
-            <Cpu className="w-3 h-3" />
-            {pickText(lang, '交互微调控制', 'Interactive Nudge')}
-          </span>
-          <button
-            type="button"
-            aria-label="Nudge Up"
-            onClick={() => onNudgeControl(0, 1)}
-            className="p-1.5 rounded border cursor-pointer"
-            style={{ borderColor: 'var(--border-strong)' }}
-          >
-            <ArrowUp className="w-3.5 h-3.5" />
-          </button>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              aria-label="Nudge Left"
-              onClick={() => onNudgeControl(-1, 0)}
-              className="p-1.5 rounded border cursor-pointer"
-              style={{ borderColor: 'var(--border-strong)' }}
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="Nudge Down"
-              onClick={() => onNudgeControl(0, -1)}
-              className="p-1.5 rounded border cursor-pointer"
-              style={{ borderColor: 'var(--border-strong)' }}
-            >
-              <ArrowDown className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="Nudge Right"
-              onClick={() => onNudgeControl(1, 0)}
-              className="p-1.5 rounded border cursor-pointer"
-              style={{ borderColor: 'var(--border-strong)' }}
-            >
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      </div>
+        </Panel>
+      </Group>
     </section>
   );
 }

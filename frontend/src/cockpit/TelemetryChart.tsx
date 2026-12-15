@@ -29,35 +29,34 @@ export function TelemetryChart({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const plotRef = useRef<uPlot | null>(null);
 
-  // Create uPlot instance ONCE per mount; resize cleanly with ResizeObserver
   useEffect(() => {
     const el = hostRef.current;
     if (!el || !hasCanvas2d()) return;
 
-    const width = Math.max(180, el.clientWidth || 220);
+    const width = Math.max(150, el.clientWidth || 190);
     const plot = new uPlot(
       {
         width,
-        height: 86,
+        height: 54,
         legend: { show: false },
         cursor: { show: false },
         scales: { x: { time: false } },
         axes: [
           { show: false },
           {
-            size: 38,
-            stroke: '#64748b',
-            grid: { stroke: 'rgba(148,163,184,0.16)', width: 1 },
+            size: 32,
+            stroke: '#667085',
+            grid: { stroke: 'rgba(148,163,184,0.12)', width: 1 },
             ticks: { show: false },
-            font: '10px ui-monospace, monospace',
+            font: '9px JetBrains Mono, ui-monospace, monospace',
           },
         ],
         series: [
           {},
           {
             stroke: color,
-            width: 2,
-            fill: `${color}1f`,
+            width: 1.75,
+            fill: `${color}22`,
           },
         ],
       },
@@ -73,8 +72,8 @@ export function TelemetryChart({
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver((entries) => {
             const w = Math.floor(entries[0]?.contentRect.width || 0);
-            if (w >= 120 && plotRef.current) {
-              plotRef.current.setSize({ width: w, height: 86 });
+            if (w >= 100 && plotRef.current) {
+              plotRef.current.setSize({ width: w, height: 54 });
             }
           })
         : null;
@@ -88,7 +87,6 @@ export function TelemetryChart({
     };
   }, [color]);
 
-  // High-frequency incremental data updates without destroying/recreating canvas
   useEffect(() => {
     const plot = plotRef.current;
     if (!plot) return;
@@ -99,23 +97,23 @@ export function TelemetryChart({
 
   return (
     <div
-      className="rounded-xl border p-3 flex flex-col gap-1.5"
+      className="border-r last:border-r-0 px-2.5 py-1.5 flex flex-col justify-between min-w-0"
       style={{ background: 'var(--bg-panel)', borderColor: 'var(--border-subtle)' }}
     >
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-xs font-medium" style={{ color: 'var(--fg-secondary)' }}>
+      <div className="flex items-baseline justify-between gap-1.5">
+        <span className="text-[11px] font-medium truncate" style={{ color: 'var(--fg-secondary)' }}>
           {title}
         </span>
-        <span className="mono text-sm font-semibold" style={{ color }}>
+        <span className="mono text-xs font-semibold shrink-0" style={{ color }}>
           {latestValue.toFixed(1)}
-          <span className="text-[11px] ml-0.5 font-normal" style={{ color: 'var(--fg-muted)' }}>
+          <span className="text-[10px] ml-0.5 font-normal" style={{ color: 'var(--fg-muted)' }}>
             {unit}
           </span>
         </span>
       </div>
-      <div ref={hostRef} className="w-full min-h-[86px] overflow-hidden" />
+      <div ref={hostRef} className="w-full min-h-[54px] overflow-hidden" />
       {subtitle && (
-        <div className="mono text-[11px] truncate" style={{ color: 'var(--fg-muted)' }}>
+        <div className="mono text-[10px] truncate" style={{ color: 'var(--fg-muted)' }}>
           {subtitle}
         </div>
       )}

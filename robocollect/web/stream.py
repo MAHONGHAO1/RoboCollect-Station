@@ -16,7 +16,7 @@ async def handle_telemetry_websocket(
     websocket: WebSocket,
     controller: EdgeSessionController,
     *,
-    interval_s: float = 0.12,
+    interval_s: float = 0.08,
 ) -> None:
     """Stream live telemetry and optional downsampled JPEG previews while tab is visible."""
     await websocket.accept()
@@ -72,14 +72,28 @@ async def _build_ws_payload(
         "telemetry": snap["telemetry"],
         "camera_status": snap["camera_status"],
         "joint_preview": snap["joint_preview"],
+        "scene_3d": snap["scene_3d"],
         "episodes_count": len(snap["episodes"]),
         "quarantined_count": len(snap["quarantined_runs"]),
         "chaos": snap["chaos"],
     }
     if include_video:
         jpegs = await asyncio.to_thread(controller.latest_preview_jpegs)
-        payload["frames"] = {
-            cam_key: base64.b64encode(raw_bytes).decode("ascii")
-            for cam_key, raw_bytes in jpegs.items()
+        snap = controller.snapshot()
+        payload = {
+            "type": "telemetry",
+            "state": snap["state"],
+            "telemetry": snap["telemetry"],
+            "camera_status": snap["camera_status"],
+            "joint_preview": snap["joint_preview"],
+            "scene_3d": snap["scene_3d"],
+            "episodes_count": len(snap["episodes"]),
+            "quarantined_count": len(snap["quarantined_runs"]),
+            "chaos": snap["chaos"],
+            "frames": {
+                cam_key: base64.b64encode(raw_bytes).decode("ascii")
+                for cam_key, raw_bytes in jpegs.items()
+            },
         }
+        return payload
     return payload

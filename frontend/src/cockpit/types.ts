@@ -75,6 +75,41 @@ export interface TelemetryPoint {
   frames_dropped: number;
 }
 
+export interface Arm3DSnapshot {
+  ee_pos: [number, number, number];
+  target_pos: [number, number, number];
+  gripper: number;
+}
+
+export interface Scene3DState {
+  robot_profile?: string;
+  asset_source?: string;
+  control_mode?: 'expert' | 'teleop' | string;
+  phase?: string;
+  ee_pos?: [number, number, number];
+  target_pos?: [number, number, number];
+  gripper?: number;
+  arms?: Record<string, Arm3DSnapshot>;
+  cube_pos?: [number, number, number];
+  tray_pos?: [number, number, number];
+  held_by_arm?: string;
+  workspace_min?: [number, number, number];
+  workspace_max?: [number, number, number];
+}
+
+export interface TeleopCommand {
+  dx?: number;
+  dy?: number;
+  dz?: number;
+  target_x?: number;
+  target_y?: number;
+  target_z?: number;
+  gripper?: number;
+  mode?: 'expert' | 'teleop';
+  arm?: 'left' | 'right';
+  reset?: boolean;
+}
+
 export interface EpisodeRow {
   episode_index: number;
   length: number;
@@ -115,6 +150,7 @@ export interface SessionSnapshot {
   telemetry_history: TelemetryPoint[];
   camera_status: Record<string, string>;
   joint_preview: number[];
+  scene_3d?: Scene3DState;
   episodes: EpisodeRow[];
   quarantined_runs: QuarantinedRun[];
   incidents: IncidentEntry[];
@@ -126,6 +162,7 @@ export interface TelemetryWsPacket {
   telemetry: TelemetryPoint;
   camera_status: Record<string, string>;
   joint_preview: number[];
+  scene_3d?: Scene3DState;
   episodes_count: number;
   quarantined_count: number;
   chaos: ChaosConfig;

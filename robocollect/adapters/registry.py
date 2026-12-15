@@ -28,21 +28,56 @@ class AdapterRegistration:
 
 
 def sim_extra_installed() -> bool:
-    """Return True when gymnasium and mujoco are both importable."""
+    """Return True when mujoco physics engine is importable."""
+    return importlib.util.find_spec("mujoco") is not None
+
+
+def _gym_sim_installed() -> bool:
     return (
         importlib.util.find_spec("gymnasium") is not None
         and importlib.util.find_spec("mujoco") is not None
     )
 
 
+def _mujoco_arm_descriptor(fps: int, width: int, height: int) -> AdapterInfo:
+    from .mujoco_arms import MuJoCoArmAdapter
+
+    return MuJoCoArmAdapter(
+        robot_id="franka_panda",
+        fps=fps,
+        width=min(width, 360),
+        height=min(height, 270),
+    ).info()
+
+
+def _mujoco_arm_factory(
+    *, fps: int = 30, width: int = 360, height: int = 270, options: dict[str, Any] | None = None
+) -> HardwareAdapter:
+    if not sim_extra_installed():
+        raise RuntimeError(
+            "Optional [sim] extra is not installed. Run: pip install 'robocollect-station[sim]'"
+        )
+    from .mujoco_arms import MuJoCoArmAdapter
+
+    opts = options or {}
+    robot_id = str(opts.get("env_id") or opts.get("robot_id") or "franka_panda")
+    max_w, max_h = (288, 216) if robot_id == "aloha_bimanual" else (360, 270)
+    return MuJoCoArmAdapter(
+        robot_id=robot_id,
+        fps=fps,
+        width=min(width, max_w),
+        height=min(height, max_h),
+    )
+
+
 def _sim_descriptor(fps: int, width: int, height: int) -> AdapterInfo:
-    if sim_extra_installed():
+    if _gym_sim_installed():
         from .gymnasium_sim import GymnasiumSimAdapter
 
         return GymnasiumSimAdapter(fps=fps, width=width, height=height).info()
     return AdapterInfo(
         adapter_id="gymnasium_sim",
-        label="Gymnasium MuJoCo Sim ([sim])",
+        label="Gymnasium MuJoCo Legacy ([sim])",
         robot_type="mujoco_reacher_v5",
         fps=fps,
         state_dim=10,
@@ -62,7 +97,7 @@ def _sim_descriptor(fps: int, width: int, height: int) -> AdapterInfo:
 def _sim_factory(
     *, fps: int = 30, width: int = 640, height: int = 480, options: dict[str, Any] | None = None
 ) -> HardwareAdapter:
-    if not sim_extra_installed():
+    if not _gym_sim_installed():
         raise RuntimeError(
             "Optional [sim] extra is not installed. Run: pip install 'robocollect-station[sim]'"
         )
@@ -86,6 +121,7 @@ class AdapterRegistry:
         self._register_builtins()
 
     def _register_builtins(self) -> None:
+        self.register("mujoco_arm", _mujoco_arm_factory, _mujoco_arm_descriptor)
         self.register(
             "synthetic",
             lambda *, fps=30, width=640, height=480, options=None: SyntheticRigAdapter(

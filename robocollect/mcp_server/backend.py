@@ -55,8 +55,10 @@ class SessionBackend(ABC):
         """Update mutable session settings."""
 
     @abstractmethod
-    def send_control(self, dx: float, dy: float) -> dict[str, Any]:
-        """Send interactive teleoperation nudge."""
+    def send_control(
+        self, dx: float = 0.0, dy: float = 0.0, extra: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Send interactive teleoperation command (delta or 3D IK target)."""
 
     @abstractmethod
     def run_preflight(self) -> dict[str, Any]:
@@ -160,9 +162,14 @@ class LocalSessionBackend(SessionBackend):
             output_dir=out_path,
         )
 
-    def send_control(self, dx: float, dy: float) -> dict[str, Any]:
-        self._ctrl.send_control_input({"dx": float(dx), "dy": float(dy)})
-        return {"ok": True, "dx": float(dx), "dy": float(dy)}
+    def send_control(
+        self, dx: float = 0.0, dy: float = 0.0, extra: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"dx": float(dx), "dy": float(dy)}
+        if extra:
+            payload.update(extra)
+        self._ctrl.send_control_input(payload)
+        return {"ok": True, **payload}
 
     def run_preflight(self) -> dict[str, Any]:
         rep = self._ctrl.run_preflight()

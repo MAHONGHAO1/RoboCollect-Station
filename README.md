@@ -9,22 +9,22 @@
 [![Python 3.10–3.12](https://img.shields.io/badge/python-3.10--3.12-blue.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![MCP Ready](https://img.shields.io/badge/MCP-8%20Tools%20%7C%20stdio%20%2B%20--attach-4338ca.svg)](#-四ai-agent-原生控制面双-mcp-串联采集与质检)
-[![Sister Project](https://img.shields.io/badge/Downstream-RoboData%20Workbench%20v2.5-059669.svg)](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform)
-[![在线交互沙盒](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-c43c1c.svg)](https://mahonghao1.github.io/RoboCollect-Station/)
+[![Sister Project](https://img.shields.io/badge/Downstream-RoboData%20Workbench%20v2.6-059669.svg)](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform)
+[![在线交互沙盒](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages%203D-0ea5e9.svg)](https://mahonghao1.github.io/RoboCollect-Station/)
 
-这是我针对具身智能边缘数采工程痛点从零净室写的开源采集控制面（当前版本 **`v0.3.0`**），与我的下游开源项目 **[RoboData Workbench](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform)**（PyPI `robodata-workbench==2.5.0`）组成「**边缘稳态落盘（LeRobot v2.1）→ 只读质检修片与 LeRobot v3.0 精炼导出**」完整工具链。
+这是我针对具身智能边缘数采工程痛点从零净室写的开源采集控制面（当前版本 **`v0.4.0`**），与我的下游开源项目 **[RoboData Workbench](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform)**（PyPI `robodata-workbench==2.6.0`）共享同一套暗黑工作站视觉体系（对齐 Rerun.io / Foxglove / Linear），组成「**边缘稳态落盘（LeRobot v2.1）→ 只读质检修片与 LeRobot v3.0 精炼导出**」完整工具链。
 
-开源社区已经有很多入门硬件标定与遥操向导（如 `huggingface/leLab`、`phosphobot`），但真正在工位连续录几百条轨迹时，最常翻车的不是“怎么连上电机”，而是**边缘可靠性层**：录制前漏检磁盘或编码器、慢盘 IO 把内存撑爆 OOM、相机掉帧静默吞掉、写盘进程突然崩溃把整套 `meta/info.json` 写残。RoboCollect Station 专注把这层工程控制面打穿，而且**不需要任何真机，3 分钟就能在自己电脑上通过合成双臂或真实 MuJoCo 物理引擎完整验证每一项故障与恢复**。
+开源社区已经有很多入门硬件标定与遥操向导（如 `huggingface/leLab`、`phosphobot`），但真正在工位连续录几百条轨迹时，最常翻车的不是“怎么连上电机”，而是**边缘可靠性层**：录制前漏检磁盘或编码器、慢盘 IO 把内存撑爆 OOM、相机掉帧静默吞掉、写盘进程突然崩溃把整套 `meta/info.json` 写残。RoboCollect Station 专注把这层工程控制面打穿，而且**不需要任何真机，3 分钟就能在自己电脑上通过 DeepMind `mujoco_menagerie` 三款主流真实机械臂（Franka Emika Panda / SO-ARM100 / ALOHA 2 双臂）+ Three.js 3D 数字孪生与实时 IK 拖拽 / 游戏手柄遥操完整验证每一项故障与恢复**。
 
-![RoboCollect Station 实机全链路演示：MuJoCo Reacher-v5 体检 → 键控录制 → RoboData 0 问题全绿 → C3 强杀隔离恢复](docs/assets/robocollect-cockpit-demo.gif)
-*14 秒实机录屏：加载 Gymnasium MuJoCo（`Reacher-v5`）→ 通过 6 项班前体检 → 键盘实时遥操录制 LeRobot v2.1 → 一键调用本地 `RoboData` 体检获 `0 问题` → 现场点击 C3 强杀写盘子进程进入 `QUARANTINED` → 一键隔离崩溃暂存，已提交剧集 100% 完好。*
+![RoboCollect Station v0.4.0 实机全链路演示：Franka Panda 3D 物理采集 → RoboData 全绿 → ALOHA 2 双臂三摄切换 → C3 强杀隔离恢复](docs/assets/robocollect-cockpit-demo.gif)
+*14 秒实机录屏：加载真实 DeepMind `mujoco_menagerie` Franka Emika Panda（7-DOF + `cam_front` + 腕部 Eye-in-Hand 相机）与 Three.js 3D 数字孪生 → 6 项班前体检通过 → 实时采集标准 LeRobot v2.1 → 一键调用本地 `RoboData` 体检获 `0 问题`全绿 → 现场热切换至 14-DOF ALOHA 2 双臂三摄 → 注入 C3 `SIGKILL` 写盘强杀进入 `QUARANTINED` → 一键隔离恢复，已提交剧集 100% 完好。*
 
 ```bash
 # 零硬件 3 分钟上手（不强绑重型物理引擎或 OpenCV）
 pip install "robocollect-station[web]"
-robocollect serve                             # 自动打开 http://127.0.0.1:8764 边缘驾驶舱
+robocollect serve                             # 自动打开 http://127.0.0.1:8764 暗黑旗舰驾驶舱
 
-# 加上真实 MuJoCo 物理仿真（Reacher-v5 10-DOF / Pusher-v5 23-DOF）与官方 MCP Server
+# 加上真实 MuJoCo 三机械臂物理引擎（Franka Panda / SO-ARM100 / ALOHA 2）与官方 MCP Server
 pip install "robocollect-station[web,sim,mcp]"
 robocollect mcp                               # 供 Claude Desktop / Cursor / Antigravity 直连
 ```
@@ -38,7 +38,7 @@ robocollect mcp                               # 供 Claude Desktop / Cursor / An
 pip install robocollect-station                 # 仅核心 CLI：合成双臂 + verify-chaos + bench + record
 pip install "robocollect-station[web]"          # + FastAPI & React 19 / uPlot 边缘驾驶舱
 pip install "robocollect-station[web,camera]"   # + 本机 USB / 笔记本摄像头适配器
-pip install "robocollect-station[web,sim]"      # + Gymnasium MuJoCo (Reacher-v5 / Pusher-v5)
+pip install "robocollect-station[web,sim]"      # + 真实 MuJoCo 三臂引擎 (Franka Panda / SO-ARM100 / ALOHA 2) + Gymnasium
 pip install "robocollect-station[mcp]"          # + 官方 MCP Server (stdio + --attach 实时联动驾驶舱)
 ```
 
@@ -48,7 +48,7 @@ pip install "robocollect-station[mcp]"          # + 官方 MCP Server (stdio + -
 robocollect doctor --json                                                # 检查环境、适配器、存储插件与下游 RoboData CLI
 robocollect verify-chaos --json                                          # 8 秒跑完 C1–C6 全部 6 项确定性混沌回归
 robocollect bench --duration 30 --fps 30 --width 640 --height 480        # 30 秒双路 640×480@30Hz 持续稳态压测
-robocollect record --adapter gymnasium_sim --env-id Pusher-v5 --duration 3 --output-dir ./demo_pusher
+robocollect record --adapter mujoco_arm --env-id franka_panda --duration 3 --output-dir ./demo_panda
 ```
 
 `launchers/` 目录内置 Windows（`.bat`）与 macOS（`.command`）双击脚本，开箱直启浏览器驾驶舱。
@@ -79,7 +79,7 @@ robocollect record --adapter gymnasium_sim --env-id Pusher-v5 --duration 3 --out
 
 ## 二、系统架构与四层可插拔设计
 
-不造过度抽象的事件总线，只把真正会变的 4 个维度收口为清晰协议层，中间由薄编排内核 `engine/` 调度，并和下游 [RoboData Workbench v2.5.0](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform) 组成完整数据流水线：
+不造过度抽象的事件总线，只把真正会变的 4 个维度收口为清晰协议层，中间由薄编排内核 `engine/` 调度，并和下游 [RoboData Workbench v2.6.0](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform) 组成完整数据流水线：
 
 ![RoboCollect Station × RoboData Workbench 系统架构与双 MCP 协同全景图](docs/assets/robocollect-architecture.png)
 
@@ -87,7 +87,7 @@ robocollect record --adapter gymnasium_sim --env-id Pusher-v5 --duration 3 --out
 2. **独立 `spawn` 写盘子进程 + 崩溃零污染（`engine/` + `sinks/`）**：主进程专注恒定节拍采样、状态机与预览；PyAV H.264 `yuv420p` 编码、PyArrow Parquet、`meta/episodes_stats.jsonl` 与 `sha256sums.json` 全部在独立子进程内流式完成。先写 `.robocollect_staging/<run_id>/`，停录后在文件锁下原子提升；中途崩溃或 `SIGKILL` 立刻转入 `QUARANTINED`，一键隔离恢复且已提交剧集 100% 完好。
 3. **一键混沌故障注入台（`faults/`）**：浏览器和 CLI 共用同一套钩子管道——`C1` 相机断连自愈、`C2` 慢盘 80 ms/帧有界背压、`C3` 写盘进程 `SIGKILL` 崩溃隔离、`C4` 模拟低磁盘硬拦体检、`C5` 主动注入 `+0.45s` 时钟跳变与关节毛刺（专供验证下游 `RoboData` 质检精准检出）、`C6` 末集原子撤销。
 4. **零核心修改扩展硬件与存储格式（`examples/`）**：所有适配器与存储格式均通过 `importlib.metadata.entry_points` 动态发现；仓库自带端到端跑通跨进程 IPC 的外部插件示例：[custom_adapter_plugin.py](examples/custom_adapter_plugin.py)（自定义 6-DOF 机械臂）与 [custom_jsonl_sink.py](examples/custom_jsonl_sink.py)（自定义 JSONL 存储后端），详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
-5. **反腐化质量契约（[CONSTRAINTS.md](CONSTRAINTS.md)）**：不是口头规范，而是由 [test_architecture_constraints.py](tests/test_architecture_constraints.py) 在每次测试与 CI 自动拦截——全仓生产 `.py/.ts/.tsx` 严格 `<= 300` 行、Ruff 严格规则（`C901 <= 10`）0 错、`mypy` 强类型（50 文件）0 错、`vulture` 0 死代码、AST 依赖方向校验、0 硬编码个人路径、0 未批准抑制注释。
+5. **反腐化质量契约（[CONSTRAINTS.md](CONSTRAINTS.md)）**：不是口头规范，而是由 [test_architecture_constraints.py](tests/test_architecture_constraints.py) 在每次测试与 CI 自动拦截——全仓生产 `.py/.ts/.tsx` 严格 `<= 300` 行、Ruff 严格规则（`C901 <= 10`）0 错、`mypy` 强类型（56 文件）0 错、`vulture` 0 死代码、AST 依赖方向校验、0 硬编码个人路径、0 未批准抑制注释。
 
 ---
 
@@ -108,10 +108,10 @@ robocollect record --adapter gymnasium_sim --env-id Pusher-v5 --duration 3 --out
 | 主进程峰值内存（RSS） | 181.28 MB | **67.19 MB** | 有界 |
 | 写盘子进程峰值内存（30 s 净增长） | 83.09 MB（+0.18 MB） | **86.68 MB（+0.18 MB）** | < 350 MB，恒定 |
 
-### 2. 真实物理仿真 + 下游 `RoboData Workbench` 跨仓验收
+### 2. 真实三机械臂 MuJoCo 物理引擎 + 下游 `RoboData Workbench v2.6.0` 跨仓验收
 
-- **Gymnasium MuJoCo `Reacher-v5`（10-DOF）& `Pusher-v5`（23-DOF, 7-Action）**：离屏 OpenGL 渲染固定在专用单线程执行器内，支持浏览器 WASD / 方向键实时遥操与环境热切换；录制的真实物理轨迹直连 `robodata check --fail-on-incomplete` 获 **13/13 规则覆盖、`100.0` 分、`0 issues`**。
-- **全仓质量门禁实测**：Pytest **27/27（覆盖率 87.39% ≥ 85%）**、`verify-chaos` **6/6（8.32 s）**、前端 `tsc`/`knip` 0 错 + Vitest **4/4（86.64% 行 / 93.15% 函数 ≥ 80%）**、Playwright 真实 Edge 浏览器 **3/3 全绿（Live Synthetic C1–C6 + 暗黑英文、Live MuJoCo + RoboData QC + `Pusher-v5` 切换、GitHub Pages 静态沙盒，0 控制台报错）**。
+- **DeepMind `mujoco_menagerie` 三款主流具身机械臂 + 零外网程序化兜底**：内置 **Franka Emika Panda**（7-DOF + 夹爪 + `cam_front`/`cam_wrist` 眼在手上双摄，5-DOF 竖直阻尼最小二乘 Jacobian IK 抓取精度 `0.9 mm`）、**SO-ARM100**（6-DOF 桌面臂，对齐下游 RoboData SO-101，抓取精度 `0.5 mm`）与 **ALOHA 2 双臂 ViperX 300s**（14-DOF + `cam_high`/`cam_left_wrist`/`cam_right_wrist` 三摄协同）；支持鼠标在 Three.js 3D 视口直接拖拽末端 IK 目标球（`Shift+拖拽`调 Z 轴）与浏览器 **WebGamepad 手柄遥操**，并自带离线程序化 MJCF 兜底保证 CI 与断网环境零依赖可用。
+- **全仓质量门禁实测（`v0.4.0`）**：Ruff `0`、`mypy`（56 文件）`0`、`vulture` `0`、Pytest **29/29（覆盖率 ≥ 85%）**、`verify-chaos` **6/6**、前端 `tsc`/`knip` `0` + Vitest **6/6（86.03% 行 / 84.4% 函数 ≥ 80%）**、Playwright 真实 Chrome E2E **3/3 全绿（Live Synthetic C1–C6、Live MuJoCo + RoboData QC、GitHub Pages 3D 沙盒，0 控制台报错）**。
 
 ---
 
@@ -144,35 +144,40 @@ robocollect record --adapter gymnasium_sim --env-id Pusher-v5 --duration 3 --out
 | `recover_or_discard` | `destructive` | 隔离恢复崩溃暂存（`recover`），或原子撤销最新剧集（`discard_last`，**强制 `confirm=True`**） |
 | `run_verification` | `readOnly` | 在隔离临时目录运行 6/6 混沌回归（`chaos`）或持续稳态压测（`bench`） |
 
-**双 MCP 真实 `stdio` 联调实测结果（2026-12-15）**：
-1. `robocollect mcp` 驱动 MuJoCo `Reacher-v5` 录出 **36 帧**标准 LeRobot v2.1；
-2. `robodata mcp` 接手识别 `lerobot`，跑 23+1 质检获 **`passed=True, mean_score=100.0, flagged=0`**，提取 36 点 3D 轨迹、运行离线启发式 VLM 巡检，带 `confirm=True` 导出 `LeRobot v3.0`；
+**双 MCP 真实 `stdio` 联调实测结果（`v0.4.0 × v2.6.0`）**：
+1. `robocollect mcp` 驱动 MuJoCo `franka_panda` 双摄机械臂录出 **36 帧**标准 LeRobot v2.1（`cam_front` + `cam_wrist`）；
+2. `robodata mcp` 接手识别 `lerobot`，跑 23+1 质检获 **`passed=True, mean_score=100.0, flagged=0`**，提取 36 点 3D 空间轨迹，带 `confirm=True` 导出 `LeRobot v3.0`；
 3. `robocollect mcp` 打开 C5 注入坏片 → `robodata mcp` 实时检出 `['signal_step_spike', 'timestamp_interval']`。
 
 </details>
 
 ---
 
-## 五、实机驾驶舱画面与底层硬核工程取舍
+## 五、旗舰暗黑工作站实拍与底层硬核工程取舍
 
-**1. 真实 Gymnasium MuJoCo（`Reacher-v5`）实时渲染 + 增量 `uPlot` 遥测 + `RoboData` 体检全绿（`0 问题`）**
-![RoboCollect Station 真实 MuJoCo 实时采集与 RoboData 体检全绿界面](docs/assets/cockpit-mujoco-live.png)
+**1. Franka Emika Panda（7-DOF）— Three.js 3D 数字孪生 + 真实 MuJoCo 双摄（含 Eye-in-Hand 腕部视角）+ `RoboData` 0 问题全绿交接**
+![RoboCollect Station v0.4.0 Franka Panda 3D 数字孪生与真实 MuJoCo 双摄采集](docs/assets/cockpit-panda-live.png)
 
-**2. 现场触发 C3 强杀写盘子进程（`SIGKILL`）→ 进入 `QUARANTINED` 隔离保护，已提交剧集 `episode_000000` 100% 完好**
-![RoboCollect Station C3 写盘崩溃隔离保护现场](docs/assets/cockpit-chaos-quarantine.png)
+**2. ALOHA 2 双臂 ViperX 300s（14-DOF）— 三路同步相机（`cam_high` + 左/右腕摄）+ 双臂 3D 孪生与 14 轴遥测**
+![RoboCollect Station v0.4.0 ALOHA 2 双臂三摄工作站](docs/assets/cockpit-aloha-bimanual.png)
 
-**3. 暗黑模式 + 英文界面（双路 `640×480 @ 30 Hz` 合成流，复用 `RoboData` 家族视觉令牌）**
-![RoboCollect Station 暗黑模式英文界面](docs/assets/cockpit-dark-en.png)
+**3. SO-ARM100（6-DOF）英文工作站 + C3 `SIGKILL` 崩溃隔离审计回执（`1 quarantined`、已提交剧集 100% 完好）**
+![RoboCollect Station v0.4.0 SO-ARM100 英文工作站与崩溃恢复](docs/assets/cockpit-dark-en.png)
+
+**4. GitHub Pages 零安装浏览器 3D 沙盒 — 无需安装 Python 直接拖拽 3D IK 目标球体验完整状态机与 C1–C6 混沌沙盒**
+![RoboCollect Station v0.4.0 GitHub Pages 零安装 3D 交互沙盒](docs/assets/pages-static-demo.png)
 
 <details>
-<summary>展开：开发与真机压测中解决的 6 个真实底层系统坑（附源码直达）</summary>
+<summary>展开：开发与真机压测中解决的 8 个真实底层系统坑（附源码直达）</summary>
 
 | 真实踩坑 | 表面现象 | 根因与工程解法 | 源码 |
 | :--- | :--- | :--- | :--- |
 | **Windows 15.6 ms 时钟粒度** | `time.monotonic_ns()` 测 2 ms 间隔返回 `0.0`，班前时钟检查误挂 | 全面改用 `time.perf_counter_ns()`（底层 QPC 亚微秒精度） | [preflight/checks.py](robocollect/preflight/checks.py) |
 | **冷启队列饱和与内存飙升** | 双路 640×480 开录首秒队列顶满 64/64、丢 25 帧、父进程飙至 181 MB | 子进程加 `ready` 握手后再启采样时钟 + 图像统计改 4× 步长 `float32`，队列峰值降至 `1/64`、0 丢帧 | [engine/writer_ipc.py](robocollect/engine/writer_ipc.py) · [sinks/video_encoder.py](robocollect/sinks/video_encoder.py) |
 | **强杀子进程后解释器卡死** | C3 `Process.kill()` 后父进程退出时 `atexit` 卡死在 `Queue` 后台喂数线程 | 关停路径显式调用 `cancel_join_thread()` + `close()` + `_closed` 守卫 | [engine/writer_ipc.py](robocollect/engine/writer_ipc.py) |
-| **MuJoCo 跨线程 OpenGL 崩溃** | FastAPI 线程池打开 MuJoCo 后，WS 预览或关停触发 Windows Access Violation；首帧冷启 111–170 ms | 引入专用单线程 `ThreadPoolExecutor(max_workers=1)` 绑定全部 GL 调用，并在 `open()` 预热首帧渲染 + `max_episode_steps=10000` | [adapters/gymnasium_sim.py](robocollect/adapters/gymnasium_sim.py) |
+| **MuJoCo 多摄离屏渲染慢 6–8×** | 高面数 CAD 机械臂双/三摄默认 MSAA + 阴影仅 1.8–12 FPS | 关闭 `offsamples=0`/`shadowsize=0` 及 `mjRND_SHADOW`/`mjRND_REFLECTION`，提速 6–8×（Panda 61 FPS、SO-100 98 FPS）并保持清晰 CAD 材质 | [adapters/mujoco_arms/scene_builder.py](robocollect/adapters/mujoco_arms/scene_builder.py) · [adapter.py](robocollect/adapters/mujoco_arms/adapter.py) |
+| **适配器限频与采集时钟失配** | 适配器自限 20 Hz 但采集循环按 30 Hz 写时间戳，被下游 `RoboData` 当场抓出 `timestamp_interval` 异常 | 统一以 `adapter.info().fps` 作为录制节拍、遥测预算与 LeRobot 元数据单一真源，实录 `RoboData` 0 异常全绿 | [engine/session.py](robocollect/engine/session.py) |
+| **MuJoCo 跨线程 OpenGL 崩溃** | FastAPI 线程池打开 MuJoCo 后，WS 预览或关停触发 Windows Access Violation | 引入专用单线程 `ThreadPoolExecutor(max_workers=1)` 绑定全部 GL 调用，并在 `open()` 预热全部相机，同时提供无 GPU 服务器 CPU 兜底投影 | [adapters/mujoco_arms/adapter.py](robocollect/adapters/mujoco_arms/adapter.py) |
 | **Windows MCP stdio 内核管道死锁** | MCP `stdin` 同步读线程阻塞时，`multiprocessing.spawn` 子进程在 CPython 启动期永久假死 42.6s | `Process.start()` 外层通过 Win32 `SetStdHandle`（64 位 `c_void_p`）临时将 `stdin/stdout` 指向 `os.devnull`，录制耗时降至 `0.89s` | [engine/writer_ipc.py](robocollect/engine/writer_ipc.py) |
 | **uPlot 高频遥测重建卡顿** | 10 Hz 推送每次重渲染都销毁重建 Canvas | 改为挂载时实例化一次 `new uPlot()` + 增量 `plot.setData()` + `ResizeObserver` | [TelemetryChart.tsx](frontend/src/cockpit/TelemetryChart.tsx) |
 

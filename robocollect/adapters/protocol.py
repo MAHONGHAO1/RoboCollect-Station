@@ -70,6 +70,7 @@ class CapturedStep:
     action: np.ndarray
     images: dict[str, np.ndarray]
     camera_status: dict[str, str] = field(default_factory=dict)
+    extras: dict[str, Any] = field(default_factory=dict)
 
 
 class HardwareAdapter(ABC):
@@ -95,7 +96,7 @@ class HardwareAdapter(ABC):
     def read_step(self, step_index: int, elapsed_s: float) -> CapturedStep:
         """Sample one synchronized joint + camera step."""
 
-    def set_control_input(self, command: dict[str, float]) -> None:
+    def set_control_input(self, command: dict[str, Any]) -> None:
         """Apply optional interactive teleoperation targets (no-op by default)."""
         _ = command
 

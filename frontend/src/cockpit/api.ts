@@ -5,12 +5,15 @@ import type {
   RoboDataHandoffResult,
   SessionSnapshot,
   SessionState,
+  TeleopCommand,
   TelemetryWsPacket,
 } from './types';
 
 export const IS_STATIC_DEMO = typeof __STATIC_DEMO__ !== 'undefined' && Boolean(__STATIC_DEMO__);
 
 let staticSim: StaticEdgeSimulator | null = null;
+let activeWs: WebSocket | null = null;
+
 function getSim(): StaticEdgeSimulator {
   if (!staticSim) staticSim = new StaticEdgeSimulator();
   return staticSim;
@@ -107,11 +110,23 @@ export const cockpitApi = {
     await requestJson('/api/chaos/kill-writer', { method: 'POST' });
   },
 
-  async sendControl(dx: number, dy: number): Promise<void> {
-    if (IS_STATIC_DEMO) return;
+  async sendControl(dx: number, dy: number, extra?: TeleopCommand): Promise<void> {
+    const payload: TeleopCommand = extra ? { ...extra } : { dx, dy };
+    if (extra && (dx !== 0 || dy !== 0)) {
+      payload.dx = dx;
+      payload.dy = dy;
+    }
+    if (IS_STATIC_DEMO) {
+      getSim().sendControl(payload);
+      return;
+    }
+    if (activeWs && activeWs.readyState === WebSocket.OPEN) {
+      activeWs.send(JSON.stringify({ control: payload }));
+      return;
+    }
     await requestJson('/api/control', {
       method: 'POST',
-      body: JSON.stringify({ dx, dy }),
+      body: JSON.stringify(payload),
     });
   },
 
@@ -126,6 +141,7 @@ export const cockpitApi = {
     }
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${proto}//${window.location.host}/ws/telemetry`);
+    activeWs = ws;
     ws.onmessage = (evt) => {
       try {
         const parsed = JSON.parse(String(evt.data)) as TelemetryWsPacket;
@@ -144,6 +160,7 @@ export const cockpitApi = {
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
+      if (activeWs === ws) activeWs = null;
       ws.close();
     };
   },

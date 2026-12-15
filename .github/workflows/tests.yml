@@ -103,14 +103,20 @@ jobs:
           cache-dependency-glob: uv.lock
       - name: Set up Python 3.12
         run: uv python install 3.12
-      - name: Install locked dependencies
-        run: uv sync --locked --extra all
+      - name: Install OSMesa for headless MuJoCo offscreen rendering (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libosmesa6
+      - name: Install locked dependencies (including [sim] MuJoCo physics)
+        run: uv sync --locked --extra all --extra sim
       - name: Run pytest with >=85% coverage gate
-        run: uv run --locked --extra all python -m pytest -q --cov=robocollect --cov-report=term-missing --cov-fail-under=85
+        env:
+          MUJOCO_GL: ${{ runner.os == 'Linux' && 'osmesa' || '' }}
+          ROBOCOLLECT_OFFLINE_SIM: "1"
+        run: uv run --locked --extra all --extra sim python -m pytest -q --cov=robocollect --cov-report=term-missing --cov-fail-under=85
       - name: Verify all 6 deterministic chaos scenarios
-        run: uv run --locked --extra all robocollect verify-chaos --json
+        run: uv run --locked --extra all --extra sim robocollect verify-chaos --json
       - name: Run quick steady-state benchmark gate
-        run: uv run --locked --extra all robocollect bench --quick
+        run: uv run --locked --extra all --extra sim robocollect bench --quick
 
   cli-only-smoke:
     strategy:

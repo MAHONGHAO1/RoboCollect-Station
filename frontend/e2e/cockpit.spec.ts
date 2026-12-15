@@ -54,10 +54,10 @@ test('zero-mock live FastAPI cockpit end-to-end flow', async ({ page }) => {
   await page.getByTestId('discard-last-btn').click();
   await expect(page.getByTestId('episode-row-1')).toHaveCount(0, { timeout: 10_000 });
 
-  // 5) Dark mode + English toggle visual verification
+  // 5) Theme + English toggle visual verification
   await page.getByLabel('Toggle theme').click();
   await page.getByLabel('Toggle language').click();
-  await expect(page.getByText('Preflight 6/6 Passed')).toBeVisible();
+  await expect(page.getByText('Preflight 6/6 OK')).toBeVisible();
   if (process.env.ROBOCOLLECT_E2E_DARK_SHOT) {
     await page.waitForTimeout(300);
     await page.screenshot({ path: process.env.ROBOCOLLECT_E2E_DARK_SHOT, fullPage: false });
@@ -149,7 +149,7 @@ test('static GitHub Pages demo bundle full walkthrough when ROBOCOLLECT_PAGES_UR
 
   await page.setViewportSize({ width: 1440, height: 920 });
   await page.goto(pagesUrl!);
-  await expect(page.getByText(/在线交互沙盒|Static Browser Demo/)).toBeVisible();
+  await expect(page.getByText(/3D 沙盒|3D SANDBOX/)).toBeVisible();
   await page.getByTestId('run-preflight-btn').click();
   await expect(page.getByTestId('session-state-badge')).toHaveText('ARMED');
 

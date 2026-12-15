@@ -10,6 +10,16 @@ export default defineConfig(({ mode }) => {
       __STATIC_DEMO__: JSON.stringify(isPages),
     },
     plugins: [react(), tailwindcss()],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            three: ['three'],
+          },
+        },
+      },
+      chunkSizeWarningLimit: 700,
+    },
     server: {
       port: 5174,
       proxy: {

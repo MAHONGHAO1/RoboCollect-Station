@@ -1,4 +1,4 @@
-# RoboCollect Station 架构设计说明书（v0.2.0）
+# RoboCollect Station 架构设计说明书（v0.4.0）
 
 本文档说明 RoboCollect Station 的四层可插拔架构、模块依赖方向约束，以及如何在不修改核心引擎代码的前提下扩展新机器人适配器、新数据集存储格式、新硬件自检规则和混沌故障注入钩子。
 
@@ -11,9 +11,9 @@ RoboCollect 的核心定位是**具身智能边缘采集控制面与可靠落盘
 ```mermaid
 flowchart TB
     subgraph Surfaces["交互入口层 (Thin Surfaces)"]
-        CLI["robocollect/cli.py"]
+        CLI["robocollect/cli.py + robocollect/mcp_server/ (FastMCP stdio)"]
         WEB["robocollect/web/ (FastAPI + WS + MJPEG)"]
-        UI["frontend/ (React 19 + uPlot + 静/动态双模式)"]
+        UI["frontend/ (React 19 + Three.js 3D + Resizable Dock + uPlot)"]
     end
 
     subgraph Core["核心控制面引擎 (robocollect/engine/)"]
@@ -48,7 +48,7 @@ flowchart TB
 
 | 扩展层 | 目录 | 协议接口 | 发现机制 | 内置实现 |
 |---|---|---|---|---|
-| **硬件/仿真采集层** | `robocollect/adapters/` | `HardwareAdapter` | `ADAPTER_REGISTRY` + `entry_points("robocollect.adapters")` | `synthetic`, `webcam`, `gymnasium_sim` (`Reacher-v5` / `Pusher-v5`) |
+| **硬件/仿真采集层** | `robocollect/adapters/` | `HardwareAdapter` | `ADAPTER_REGISTRY` + `entry_points("robocollect.adapters")` | `mujoco_arm` (`franka_panda` / `so_arm100` / `aloha_bimanual`), `synthetic`, `webcam`, `gymnasium_sim` |
 | **数据集落盘层** | `robocollect/sinks/` | `DatasetSink` + `StagedEpisodeWriter` | `SINK_REGISTRY` + `entry_points("robocollect.sinks")` | `lerobot_v21` (Parquet + MP4 + `episodes_stats.jsonl`) |
 | **硬件门禁检查层** | `robocollect/preflight/` | `PreflightCheck` | 静态规则列表 + `adapter.extra_preflight_checks()` | 6 项基础检查（适配器/相机/时钟/磁盘/编码器/目录锁） |
 | **混沌故障注入层** | `robocollect/faults/` | `FaultHook` + `FaultPipeline` | `FaultPipeline` 有序组合 | C1 掉帧、C2 慢盘背压、C3 写进程强杀、C4 门禁拦截、C5 时间戳/关节异常、C6 脏 staging 恢复 |

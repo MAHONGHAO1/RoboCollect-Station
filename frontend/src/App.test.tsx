@@ -134,11 +134,18 @@ describe('RoboCollect Edge Cockpit UI', () => {
       expect(screen.getByTestId('session-state-badge')).toHaveTextContent('IDLE');
     });
 
-    // Theme & language toggles
-    fireEvent.click(screen.getByLabelText('Toggle theme'));
+    // Default theme is dark; clicking Toggle theme switches to light
     expect(document.documentElement.classList.contains('dark')).toBe(true);
+    fireEvent.click(screen.getByLabelText('Toggle theme'));
+    expect(document.documentElement.classList.contains('light')).toBe(true);
     fireEvent.click(screen.getByLabelText('Toggle language'));
     expect(screen.getByText('Run 6-Point Preflight')).toBeInTheDocument();
+
+    // 3D viewport & IK teleop mode switch
+    expect(screen.getByTestId('viewport-3d')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('toggle-teleop-mode-btn'));
+    fireEvent.keyDown(window, { key: 'e' });
+    fireEvent.keyDown(window, { key: 'q' });
 
     sim.dispose();
   });

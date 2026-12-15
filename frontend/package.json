@@ -1,7 +1,7 @@
 {
   "name": "robocollect-station-ui",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -20,6 +20,8 @@
     "lucide-react": "^0.511.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "react-resizable-panels": "^4.27.3",
+    "three": "^0.187.0",
     "uplot": "^1.6.32"
   },
   "devDependencies": {
@@ -29,6 +31,7 @@
     "@testing-library/react": "^16.3.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^4.4.1",
     "@vitest/coverage-v8": "^3.1.4",
     "jsdom": "^26.1.0",

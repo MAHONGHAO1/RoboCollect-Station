@@ -1,6 +1,6 @@
 [project]
 name = "robocollect-station"
-version = "0.3.0"
+version = "0.4.0"
 description = "Process-isolated, bounded-memory embodied AI edge data collector with chaos fault injection and native LeRobot v2.1 output for RoboData Workbench"
 readme = "README.md"
 license = "MIT"
@@ -48,6 +48,8 @@ camera = [
   "opencv-python-headless>=4.10,<5",
 ]
 sim = [
+  "mujoco>=3.2,<5",
+  "robot-descriptions>=1.14,<2",
   "gymnasium[mujoco]>=1.0,<2",
 ]
 mcp = [
@@ -94,7 +96,7 @@ check_untyped_defs = true
 no_implicit_optional = true
 
 [[tool.mypy.overrides]]
-module = ["av", "av.*", "cv2", "gymnasium", "gymnasium.*", "pyarrow", "pyarrow.*"]
+module = ["av", "av.*", "cv2", "gymnasium", "gymnasium.*", "mujoco", "pyarrow", "pyarrow.*"]
 ignore_missing_imports = true
 
 [project.scripts]

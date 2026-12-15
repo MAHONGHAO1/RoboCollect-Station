@@ -1,4 +1,4 @@
-import { CheckCircle2, Globe, Moon, ShieldAlert, ShieldCheck, Sun } from 'lucide-react';
+import { CheckCircle2, Gamepad2, Globe, Moon, ShieldAlert, ShieldCheck, Sun } from 'lucide-react';
 import { pickText, stateBadgeStyle, type Lang } from './i18n';
 import type { AdapterInfo, PreflightReport, SessionState } from './types';
 
@@ -11,6 +11,8 @@ interface TopPreflightBarProps {
   adapter: AdapterInfo;
   availableAdapters: AdapterInfo[];
   preflight: PreflightReport | null;
+  gamepadConnected: boolean;
+  gamepadName: string;
   busy: boolean;
   onToggleTheme: () => void;
   onToggleLang: () => void;
@@ -28,6 +30,8 @@ export function TopPreflightBar({
   adapter,
   availableAdapters,
   preflight,
+  gamepadConnected,
+  gamepadName,
   busy,
   onToggleTheme,
   onToggleLang,
@@ -42,64 +46,53 @@ export function TopPreflightBar({
 
   return (
     <header
-      className="border-b px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0"
+      className="h-11 border-b px-3 flex items-center justify-between gap-2 shrink-0 overflow-x-auto"
       style={{ background: 'var(--bg-panel)', borderColor: 'var(--border-subtle)' }}
     >
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2.5 shrink-0">
+        <span
+          className="mono inline-flex h-6 w-6 items-center justify-center rounded text-[11px] font-bold tracking-tight"
+          style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+        >
+          RC
+        </span>
         <div className="flex items-center gap-2">
+          <h1 className="text-xs font-semibold tracking-tight whitespace-nowrap">RoboCollect Station</h1>
           <span
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold text-white"
-            style={{ background: 'var(--accent)' }}
+            className="mono text-[10px] px-1.5 py-0.5 rounded border"
+            style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)', color: 'var(--fg-secondary)' }}
           >
-            RC
+            v{appVersion}
           </span>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-semibold tracking-tight">RoboCollect Station</h1>
-              <span
-                className="mono text-[11px] px-1.5 py-0.5 rounded"
-                style={{ background: 'var(--bg-muted)', color: 'var(--fg-secondary)' }}
-              >
-                v{appVersion}
-              </span>
-              {isStaticDemo && (
-                <span
-                  className="text-[11px] px-1.5 py-0.5 rounded font-medium"
-                  style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
-                >
-                  {pickText(lang, '在线交互沙盒', 'Static Browser Demo')}
-                </span>
-              )}
-            </div>
-            <p className="text-[11px]" style={{ color: 'var(--fg-muted)' }}>
-              {pickText(
-                lang,
-                'LeRobot v2.1 边缘稳态数采控制面 → 对接 RoboData Workbench',
-                'Process-Isolated LeRobot v2.1 Edge Collector → RoboData Workbench',
-              )}
-            </p>
-          </div>
+          {isStaticDemo && (
+            <span
+              className="mono text-[10px] px-1.5 py-0.5 rounded border"
+              style={{ background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }}
+            >
+              {pickText(lang, '3D 沙盒', '3D SANDBOX')}
+            </span>
+          )}
         </div>
 
         <span
           data-testid="session-state-badge"
-          className="mono text-xs font-semibold px-2.5 py-1 rounded-full"
-          style={{ background: badge.bg, color: badge.fg }}
+          className="mono text-[11px] font-semibold px-2 py-0.5 rounded border"
+          style={{ background: badge.bg, borderColor: badge.fg, color: badge.fg }}
         >
           {state}
         </span>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center gap-1.5 shrink-0">
         <select
           data-testid="adapter-select"
           aria-label={pickText(lang, '选择硬件适配器', 'Select Hardware Adapter')}
           value={adapter.adapter_id}
           disabled={!canSwitch || busy}
           onChange={(e) => onSelectAdapter(e.target.value)}
-          className="text-xs rounded-lg border px-2.5 py-1.5 outline-none"
+          className="text-xs rounded border px-2 py-1 outline-none"
           style={{
-            background: 'var(--bg-canvas)',
+            background: 'var(--bg-elevated)',
             borderColor: 'var(--border-strong)',
             color: 'var(--fg-primary)',
           }}
@@ -114,14 +107,14 @@ export function TopPreflightBar({
         {envOptions.length > 0 && (
           <select
             data-testid="sim-env-select"
-            aria-label={pickText(lang, '选择仿真环境', 'Select Physics Env')}
+            aria-label={pickText(lang, '选择机械臂模型', 'Select Robot Model')}
             value={adapter.active_env || envOptions[0]}
             disabled={!canSwitch || busy}
             onChange={(e) => onSelectEnv(e.target.value)}
-            className="text-xs rounded-lg border px-2 py-1.5 outline-none mono"
+            className="text-xs rounded border px-2 py-1 outline-none mono"
             style={{
-              background: 'var(--bg-canvas)',
-              borderColor: 'var(--border-strong)',
+              background: 'var(--bg-elevated)',
+              borderColor: 'var(--accent)',
               color: 'var(--fg-primary)',
             }}
           >
@@ -138,7 +131,7 @@ export function TopPreflightBar({
           data-testid="run-preflight-btn"
           disabled={!canSwitch || busy}
           onClick={onRunPreflight}
-          className="inline-flex items-center gap-1.5 text-xs font-medium rounded-lg px-3 py-1.5 border transition cursor-pointer disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 text-xs font-medium rounded px-2.5 py-1 border cursor-pointer disabled:opacity-40"
           style={{
             background: pfPassed ? 'var(--ok-soft)' : 'var(--accent-soft)',
             borderColor: pfPassed ? 'var(--ok)' : 'var(--accent)',
@@ -147,17 +140,17 @@ export function TopPreflightBar({
         >
           {pfPassed ? <ShieldCheck className="w-3.5 h-3.5" /> : <ShieldAlert className="w-3.5 h-3.5" />}
           {pfPassed
-            ? pickText(lang, '班前体检 6/6 通过', 'Preflight 6/6 Passed')
+            ? pickText(lang, '体检 6/6 通过', 'Preflight 6/6 OK')
             : pickText(lang, '运行班前体检', 'Run 6-Point Preflight')}
         </button>
 
         {preflight && (
-          <div className="hidden xl:flex items-center gap-1" title={preflight.config_fingerprint}>
+          <div className="hidden 2xl:flex items-center gap-1" title={preflight.config_fingerprint}>
             {preflight.checks.map((c) => (
               <span
                 key={c.check_id}
                 title={`${c.title}: ${c.summary}`}
-                className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded"
+                className="mono inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded"
                 style={{
                   background: c.passed ? 'var(--ok-soft)' : 'var(--danger-soft)',
                   color: c.passed ? 'var(--ok)' : 'var(--danger)',
@@ -170,14 +163,27 @@ export function TopPreflightBar({
           </div>
         )}
 
+        <span
+          title={gamepadConnected ? gamepadName : pickText(lang, '接入游戏手柄即启用遥操', 'Connect gamepad for teleop')}
+          className="hidden md:inline-flex items-center gap-1 mono text-[10px] px-2 py-1 rounded border"
+          style={{
+            background: gamepadConnected ? 'var(--ok-soft)' : 'var(--bg-elevated)',
+            borderColor: gamepadConnected ? 'var(--ok)' : 'var(--border-subtle)',
+            color: gamepadConnected ? 'var(--ok)' : 'var(--fg-muted)',
+          }}
+        >
+          <Gamepad2 className="w-3 h-3" />
+          {gamepadConnected ? 'PAD' : 'NO PAD'}
+        </span>
+
         <button
           type="button"
           onClick={onToggleLang}
           aria-label="Toggle language"
-          className="inline-flex items-center gap-1 text-xs rounded-lg border px-2 py-1.5 cursor-pointer"
-          style={{ borderColor: 'var(--border-subtle)', color: 'var(--fg-secondary)' }}
+          className="inline-flex items-center gap-1 text-[11px] rounded border px-2 py-1 cursor-pointer"
+          style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)', color: 'var(--fg-secondary)' }}
         >
-          <Globe className="w-3.5 h-3.5" />
+          <Globe className="w-3 h-3" />
           {lang === 'zh' ? 'EN' : '中文'}
         </button>
 
@@ -185,8 +191,8 @@ export function TopPreflightBar({
           type="button"
           onClick={onToggleTheme}
           aria-label="Toggle theme"
-          className="inline-flex items-center justify-center rounded-lg border p-1.5 cursor-pointer"
-          style={{ borderColor: 'var(--border-subtle)', color: 'var(--fg-secondary)' }}
+          className="inline-flex items-center justify-center rounded border p-1 cursor-pointer"
+          style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)', color: 'var(--fg-secondary)' }}
         >
           {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
         </button>
