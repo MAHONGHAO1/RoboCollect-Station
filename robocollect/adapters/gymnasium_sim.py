@@ -37,6 +37,7 @@ class GymnasiumSimAdapter(HardwareAdapter):
         self._height = int(height)
         self._env: Any = None
         self._executor: ThreadPoolExecutor | None = None
+        self._headless_gl_fallback = False
         self._manual_cmd = np.zeros(2, dtype=np.float32)
         self._manual_decay_steps = 0
         self._cameras = (
@@ -80,8 +81,13 @@ class GymnasiumSimAdapter(HardwareAdapter):
         obs_arr = np.asarray(obs, dtype=np.float32).reshape(-1)
         self._state_dim = int(obs_arr.shape[0])
         self._action_dim = int(np.prod(self._env.action_space.shape))
-        # Warm up offscreen OpenGL context on this pinned thread
-        self._env.render()
+        # Warm up offscreen OpenGL context on this pinned thread; fall back cleanly on
+        # GPU-less Windows Server hosts whose GDI OpenGL 1.1 lacks FBOs (gladLoadGL error).
+        try:
+            self._env.render()
+            self._headless_gl_fallback = False
+        except Exception:
+            self._headless_gl_fallback = True
 
     def open(self) -> None:
         self._ensure_executor().submit(self._open_on_gl_thread).result()
@@ -137,7 +143,17 @@ class GymnasiumSimAdapter(HardwareAdapter):
             self._manual_decay_steps -= 1
         return action
 
-    def _render_rgb(self) -> np.ndarray:
+    def _render_rgb(self, state: np.ndarray) -> np.ndarray:
+        if self._headless_gl_fallback:
+            img = np.full((self._height, self._width, 3), (12, 16, 24), dtype=np.uint8)
+            img[::24, :, :] = (24, 32, 46)
+            img[:, ::24, :] = (24, 32, 46)
+            sx = float(state[0]) if state.size > 0 else 0.0
+            sy = float(state[1]) if state.size > 1 else 0.0
+            cx = int(np.clip((sx * 0.35 + 0.5) * (self._width - 16) + 8, 6, self._width - 7))
+            cy = int(np.clip((sy * 0.35 + 0.5) * (self._height - 16) + 8, 6, self._height - 7))
+            img[cy - 5 : cy + 6, cx - 5 : cx + 6] = (56, 189, 248)
+            return img
         raw = self._env.render()
         if raw is None:
             return np.zeros((self._height, self._width, 3), dtype=np.uint8)
@@ -157,7 +173,7 @@ class GymnasiumSimAdapter(HardwareAdapter):
         if terminated or truncated:
             obs, _ = self._env.reset()
         state = np.asarray(obs, dtype=np.float32).reshape(-1)
-        rgb = self._render_rgb()
+        rgb = self._render_rgb(state)
         return CapturedStep(
             seq=step_index,
             timestamp_s=round(elapsed_s, 6),
