@@ -35,7 +35,7 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://mahonghao1.github.io/robocollect/"
+Homepage = "https://mahonghao1.github.io/RoboCollect-Station/"
 Repository = "https://github.com/MAHONGHAO1/RoboCollect-Station"
 Issues = "https://github.com/MAHONGHAO1/RoboCollect-Station/issues"
 

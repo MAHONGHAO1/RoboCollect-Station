@@ -57,6 +57,7 @@ jobs:
 
   publish:
     needs: build
+    if: ${{ vars.PYPI_TRUSTED_PUBLISHING == 'true' }}
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -69,14 +70,18 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
 
   github-release:
-    needs: publish
+    needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: Create or update GitHub Release with launchers
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Create or update GitHub Release with wheel and launchers
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -84,7 +89,7 @@ jobs:
           chmod +x launchers/Start-RoboCollect.command
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --latest
-            gh release upload "$TAG" launchers/Start-RoboCollect-Windows.bat launchers/Start-RoboCollect.command --clobber
+            gh release upload "$TAG" dist/*.whl dist/*.tar.gz launchers/Start-RoboCollect-Windows.bat launchers/Start-RoboCollect.command --clobber
           else
-            gh release create "$TAG" launchers/Start-RoboCollect-Windows.bat launchers/Start-RoboCollect.command --latest --title "RoboCollect Station ${TAG}" --generate-notes
+            gh release create "$TAG" dist/*.whl dist/*.tar.gz launchers/Start-RoboCollect-Windows.bat launchers/Start-RoboCollect.command --latest --title "RoboCollect Station ${TAG}" --generate-notes
           fi
