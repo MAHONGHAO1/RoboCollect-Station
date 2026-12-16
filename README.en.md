@@ -9,10 +9,10 @@
 [![Python 3.10–3.12](https://img.shields.io/badge/python-3.10--3.12-blue.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![MCP Ready](https://img.shields.io/badge/MCP-8%20Tools%20%7C%20stdio%20%2B%20--attach-4338ca.svg)](#-4-ai-agent-native-control-plane-dual-mcp)
-[![Sister Project](https://img.shields.io/badge/Downstream-RoboData%20Workbench%20v2.6-059669.svg)](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform)
+[![Sister Project](https://img.shields.io/badge/Downstream-RoboData%20Workbench%20v2.6-059669.svg)](https://github.com/MAHONGHAO1/RoboData-Workbench)
 [![Interactive Sandbox](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages%203D-0ea5e9.svg)](https://mahonghao1.github.io/RoboCollect-Station/)
 
-I built **RoboCollect Station (`v0.4.1`)** from scratch as an open-source, process-isolated edge data collection control plane that shares a unified obsidian workstation design system (grounded in Rerun.io / Foxglove / Linear) with my downstream sister project **[RoboData Workbench](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform)** (`robodata-workbench==2.6.1` on PyPI): **multi-stream time sync & hand-eye calibration → reliable edge recording (`LeRobot v2.1` + sidecars) → read-only quality inspection, 3D frustum review, and `LeRobot v3.0` export**.
+I built **RoboCollect Station (`v0.4.1`)** from scratch as an open-source, process-isolated edge data collection control plane that shares a unified obsidian workstation design system (grounded in Rerun.io / Foxglove / Linear) with my downstream sister project **[RoboData Workbench](https://github.com/MAHONGHAO1/RoboData-Workbench)** (`robodata-workbench==2.6.1` on PyPI): **multi-stream time sync & hand-eye calibration → reliable edge recording (`LeRobot v2.1` + sidecars) → read-only quality inspection, 3D frustum review, and `LeRobot v3.0` export**.
 
 The community already has friendly hardware calibration & teleop wizards (`huggingface/leLab`, `phosphobot`). Where real collection sessions actually break is the **edge reliability layer**: missing preflight checks, slow-disk OOMs when video encoding shares the capture process, silent camera dropouts, and half-written metadata corrupting previously committed episodes after a crash. RoboCollect Station tackles that layer directly—and you can exercise every single failure mode and recovery path on your laptop in 3 minutes with zero robot hardware via **three real DeepMind `mujoco_menagerie` robotic arms (Franka Emika Panda / SO-ARM100 / ALOHA 2 Bimanual)** paired with a live **Three.js 3D Digital Twin, draggable 3D IK target orb, and WebGamepad teleoperation**.
 
@@ -157,7 +157,7 @@ All tools carry MCP `ToolAnnotations` (`readOnlyHint` / `destructiveHint`), and 
 ## 6. Where it fits
 
 - **Who it's for:** individuals and small teams recording hundreds of teleop episodes per shift who need the capture node itself to hold up—8-point preflight, bounded memory, crash-recoverable writers. No robot yet? Validate the full chain on three MuJoCo arms first.
-- **Pairs with RoboData:** RoboCollect handles steady capture with native LeRobot v2.1 output; curation, repair, lag alignment, and LeRobot v3.0 export go to sister project [RoboData Workbench](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform), chained through dual MCP.
+- **Pairs with RoboData:** RoboCollect handles steady capture with native LeRobot v2.1 output; curation, repair, lag alignment, and LeRobot v3.0 export go to sister project [RoboData Workbench](https://github.com/MAHONGHAO1/RoboData-Workbench), chained through dual MCP.
 - **Scope:** focused on single-machine / edge capture reliability; fleet scheduling, accounts, and cloud upload orchestration are out of scope.
 - **Timing:** synthetic rigs and USB webcams produce high-resolution monotonic capture timestamps; for hardware-triggered sync, plug the driver in through `robocollect.adapters`.
 

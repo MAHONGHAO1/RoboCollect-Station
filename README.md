@@ -9,10 +9,10 @@
 [![Python 3.10–3.12](https://img.shields.io/badge/python-3.10--3.12-blue.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![MCP Ready](https://img.shields.io/badge/MCP-8%20Tools%20%7C%20stdio%20%2B%20--attach-4338ca.svg)](#-四ai-agent-原生控制面双-mcp-串联采集与质检)
-[![Sister Project](https://img.shields.io/badge/Downstream-RoboData%20Workbench%20v2.6-059669.svg)](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform)
+[![Sister Project](https://img.shields.io/badge/Downstream-RoboData%20Workbench%20v2.6-059669.svg)](https://github.com/MAHONGHAO1/RoboData-Workbench)
 [![在线交互沙盒](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages%203D-0ea5e9.svg)](https://mahonghao1.github.io/RoboCollect-Station/)
 
-这是我针对具身智能边缘数采工程痛点从零净室写的开源采集控制面（当前版本 **`v0.4.1`**），与我的下游开源项目 **[RoboData Workbench](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform)**（PyPI `robodata-workbench==2.6.1`）共享同一套暗黑工作站视觉体系（对齐 Rerun.io / Foxglove / Linear），组成「**多流时间同步与手眼标定 → 边缘稳态落盘（LeRobot v2.1 + 标定/同步副文件）→ 只读质检、3D 视锥体复核与 LeRobot v3.0 精炼导出**」完整工具链。
+这是我针对具身智能边缘数采工程痛点从零净室写的开源采集控制面（当前版本 **`v0.4.1`**），与我的下游开源项目 **[RoboData Workbench](https://github.com/MAHONGHAO1/RoboData-Workbench)**（PyPI `robodata-workbench==2.6.1`）共享同一套暗黑工作站视觉体系（对齐 Rerun.io / Foxglove / Linear），组成「**多流时间同步与手眼标定 → 边缘稳态落盘（LeRobot v2.1 + 标定/同步副文件）→ 只读质检、3D 视锥体复核与 LeRobot v3.0 精炼导出**」完整工具链。
 
 开源社区已经有很多入门硬件标定与遥操向导（如 `huggingface/leLab`、`phosphobot`），但真正在工位连续录几百条轨迹时，最常翻车的不是“怎么连上电机”，而是**边缘可靠性层**：录制前漏检磁盘或编码器、慢盘 IO 把内存撑爆 OOM、相机掉帧静默吞掉、写盘进程突然崩溃把整套 `meta/info.json` 写残。RoboCollect Station 专注把这层工程控制面打穿，而且**不需要任何真机，3 分钟就能在自己电脑上通过 DeepMind `mujoco_menagerie` 三款主流真实机械臂（Franka Emika Panda / SO-ARM100 / ALOHA 2 双臂）+ Three.js 3D 数字孪生与实时 IK 拖拽 / 游戏手柄遥操完整验证每一项故障与恢复**。
 
@@ -84,7 +84,7 @@ robocollect record --adapter mujoco_arm --env-id franka_panda --duration 3 --out
 
 ## 二、系统架构与四层可插拔设计
 
-不造过度抽象的事件总线，只把真正会变的 4 个维度收口为清晰协议层，中间由薄编排内核 `engine/` 调度，并和下游 [RoboData Workbench v2.6.0](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform) 组成完整数据流水线：
+不造过度抽象的事件总线，只把真正会变的 4 个维度收口为清晰协议层，中间由薄编排内核 `engine/` 调度，并和下游 [RoboData Workbench v2.6.0](https://github.com/MAHONGHAO1/RoboData-Workbench) 组成完整数据流水线：
 
 ![RoboCollect Station × RoboData Workbench 系统架构与双 MCP 协同全景图](docs/assets/robocollect-architecture.png)
 
@@ -193,7 +193,7 @@ robocollect record --adapter mujoco_arm --env-id franka_panda --duration 3 --out
 ## 六、适用场景
 
 - **适合谁**：在工位上连续录几百条遥操轨迹、需要采集节点本身稳得住（录前 8 项体检、内存有界、写盘进程崩溃可恢复）的个人和小团队；还没有真机，也能先用 MuJoCo 三款机械臂把整条链路跑通。
-- **上下游搭配**：RoboCollect 负责稳态采集并原生落盘 LeRobot v2.1；质检、修片、控制滞后对齐和 LeRobot v3.0 导出交给姐妹项目 [RoboData Workbench](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform)，两边通过双 MCP 串起来。
+- **上下游搭配**：RoboCollect 负责稳态采集并原生落盘 LeRobot v2.1；质检、修片、控制滞后对齐和 LeRobot v3.0 导出交给姐妹项目 [RoboData Workbench](https://github.com/MAHONGHAO1/RoboData-Workbench)，两边通过双 MCP 串起来。
 - **规模定位**：专注单机/边缘采集节点的可靠性；多人排班、账号权限和云端上传调度这类产线后台不在范围内。
 - **时间同步**：仿真双臂和普通 USB 摄像头输出高精度单调采集时间戳；需要硬件触发同步时，通过 `robocollect.adapters` 插件层接入对应驱动。
 
