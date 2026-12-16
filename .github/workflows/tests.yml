@@ -46,7 +46,7 @@ jobs:
       - name: Set up Python 3.12 and backend
         run: |
           uv python install 3.12
-          uv sync --locked --extra web
+          uv sync --locked --extra web --extra camera
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -75,7 +75,7 @@ jobs:
           ROBOCOLLECT_LIVE_BACKEND_URL: http://127.0.0.1:18764
         run: |
           export LIVE_DIR="$(mktemp -d)"
-          uv run --locked --extra web robocollect serve --output-dir "$LIVE_DIR" --port 18764 --no-browser >/tmp/robocollect-live.log 2>&1 &
+          uv run --locked --extra web --extra camera robocollect serve --output-dir "$LIVE_DIR" --port 18764 --no-browser >/tmp/robocollect-live.log 2>&1 &
           LIVE_PID=$!
           trap "kill $LIVE_PID 2>/dev/null || true" EXIT
           for i in $(seq 1 40); do

@@ -79,6 +79,11 @@ def build_calibration_router(controller: EdgeSessionController) -> APIRouter:
         robot_id = info.active_env or info.robot_type
         try:
             return run_virtual_charuco_verification(robot_id=robot_id)
+        except ModuleNotFoundError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"OpenCV ([camera] extra) required for ChArUco verification: {exc}",
+            ) from exc
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
