@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 
 from ..sinks.protocol import SinkJobConfig
+from .drop_policy import DropPolicy
 from .writer_process import writer_process_main
 
 _WIN_SPAWN_LOCK = threading.Lock()
@@ -63,6 +64,7 @@ class IsolatedWriterHandle:
         *,
         initial_delay_ms: float = 0.0,
         queue_capacity: int = 64,
+        drop_policy: DropPolicy | None = None,
     ) -> None:
         self.job = job
         self.queue_capacity = max(4, int(queue_capacity))
@@ -71,7 +73,10 @@ class IsolatedWriterHandle:
         self._status_queue: Any = ctx.Queue(maxsize=128)
         self._process = ctx.Process(
             target=writer_process_main,
-            args=(job, initial_delay_ms, self._frame_queue, self._status_queue),
+            args=(
+                job, initial_delay_ms, drop_policy or DropPolicy(),
+                self._frame_queue, self._status_queue,
+            ),
             daemon=True,
         )
         self.last_rss_mb: float = 0.0
@@ -79,6 +84,7 @@ class IsolatedWriterHandle:
         self.frames_written: int = 0
         self.frames_enqueued: int = 0
         self.frames_dropped: int = 0
+        self.steps_captured: int = 0
         self.max_queue_depth: int = 0
         self.done_payload: dict[str, Any] | None = None
         self._closed: bool = False
@@ -115,6 +121,7 @@ class IsolatedWriterHandle:
 
     def submit_frame(
         self,
+        step_idx: int,
         timestamp_s: float,
         state: np.ndarray,
         action: np.ndarray,
@@ -122,8 +129,9 @@ class IsolatedWriterHandle:
     ) -> bool:
         if self._closed or not self._process.is_alive():
             return False
+        self.steps_captured = max(self.steps_captured, int(step_idx) + 1)
         try:
-            self._frame_queue.put_nowait(("frame", timestamp_s, state, action, images))
+            self._frame_queue.put_nowait(("frame", step_idx, timestamp_s, state, action, images))
             self.frames_enqueued += 1
             self.queue_depth()
             return True
@@ -175,18 +183,22 @@ class IsolatedWriterHandle:
             self._process.join(timeout=3.0)
         self._close_queues()
 
-    def _send_eof(self, timeout_s: float) -> None:
+    def _send_eof(self, timeout_s: float, sidecars: dict[str, Any]) -> None:
+        eof = ("eof", self.steps_captured, sidecars)
         deadline = time.monotonic() + min(5.0, timeout_s)
         while self._process.is_alive() and time.monotonic() < deadline:
             try:
-                self._frame_queue.put(None, timeout=0.2)
+                self._frame_queue.put(eof, timeout=0.2)
                 return
             except queue.Full:
                 self.poll_status()
 
-    def finish(self, *, timeout_s: float = 30.0) -> dict[str, Any]:
+    def finish(
+        self, *, timeout_s: float = 30.0, sidecars: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Send EOF (captured step count + episode sidecars) and wait for the commit result."""
         if self._process.is_alive():
-            self._send_eof(timeout_s)
+            self._send_eof(timeout_s, dict(sidecars or {}))
         deadline = time.monotonic() + timeout_s
         while self.done_payload is None and time.monotonic() < deadline:
             self.poll_status()

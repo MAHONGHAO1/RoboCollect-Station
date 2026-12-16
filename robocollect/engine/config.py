@@ -13,6 +13,7 @@ from ..adapters.registry import create_adapter
 from ..preflight import compute_config_fingerprint
 from ..sinks.protocol import DatasetSink, SinkJobConfig
 from ..sinks.registry import create_sink
+from .drop_policy import DropPolicy
 from .paths import SessionPaths
 
 
@@ -28,6 +29,15 @@ class SessionConfig:
     queue_capacity: int
     adapter_options: dict[str, Any] = field(default_factory=dict)
     strict_calib_sync: bool = False
+    drop_fill_max_ratio: float = 0.01
+    drop_fill_max_gap: int = 2
+
+    def drop_policy(self) -> DropPolicy:
+        """Frame-drop fill/reject thresholds handed to the writer subprocess."""
+        return DropPolicy(
+            max_ratio=max(0.0, float(self.drop_fill_max_ratio)),
+            max_gap=max(0, int(self.drop_fill_max_gap)),
+        )
 
     def create_adapter(self, adapter_id: str) -> HardwareAdapter:
         adapter = create_adapter(

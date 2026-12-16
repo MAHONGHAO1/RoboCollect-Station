@@ -47,6 +47,41 @@ def _read_wal_safe(staging_run: Path) -> dict[str, Any]:
         return {"raw_wal_corrupt": True}
 
 
+def _quarantine_run(paths: SessionPaths, staging_run: Path, reason: str) -> dict[str, Any]:
+    """Move one staging run into quarantine and write its audit report (caller holds lock)."""
+    paths.quarantine_root.mkdir(parents=True, exist_ok=True)
+    wal_data = _read_wal_safe(staging_run)
+    dest = paths.quarantine_root / staging_run.name
+    if dest.exists():
+        suffix = int(datetime.now(timezone.utc).timestamp())
+        dest = paths.quarantine_root / f"{staging_run.name}_{suffix}"
+    shutil.move(str(staging_run), str(dest))
+    files = sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file())
+    report = {
+        "run_id": staging_run.name,
+        "quarantined_at_iso": datetime.now(timezone.utc).isoformat(),
+        "reason": reason,
+        "wal": wal_data,
+        "files_preserved": files,
+    }
+    (dest / "quarantine_report.json").write_text(
+        json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    return report
+
+
+def quarantine_staging_run(dataset_root: Path, run_id: str, *, reason: str) -> dict[str, Any]:
+    """Quarantine one specific staging run (e.g. an episode rejected by the drop policy)."""
+    paths = SessionPaths.from_raw(dataset_root)
+    if not run_id:
+        return {}
+    with dataset_lock(paths.root):
+        staging_run = paths.run_staging_dir(run_id)
+        if not staging_run.is_dir():
+            return {}
+        return _quarantine_run(paths, staging_run, reason)
+
+
 def recover_orphan_staging(
     dataset_root: Path, *, reason: str = "crash_recovery"
 ) -> dict[str, Any]:
@@ -57,29 +92,8 @@ def recover_orphan_staging(
     with dataset_lock(paths.root):
         if not paths.staging_root.is_dir():
             return {"recovered_count": 0, "runs": [], "dataset_clean": True}
-        paths.quarantine_root.mkdir(parents=True, exist_ok=True)
         for staging_run in sorted(paths.staging_root.iterdir()):
-            if not staging_run.is_dir():
-                continue
-            wal_data = _read_wal_safe(staging_run)
-            dest = paths.quarantine_root / staging_run.name
-            if dest.exists():
-                suffix = int(datetime.now(timezone.utc).timestamp())
-                dest = paths.quarantine_root / f"{staging_run.name}_{suffix}"
-            shutil.move(str(staging_run), str(dest))
-            files = sorted(
-                p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()
-            )
-            report = {
-                "run_id": staging_run.name,
-                "quarantined_at_iso": datetime.now(timezone.utc).isoformat(),
-                "reason": reason,
-                "wal": wal_data,
-                "files_preserved": files,
-            }
-            (dest / "quarantine_report.json").write_text(
-                json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-            )
-            recovered.append(report)
+            if staging_run.is_dir():
+                recovered.append(_quarantine_run(paths, staging_run, reason))
 
     return {"recovered_count": len(recovered), "runs": recovered, "dataset_clean": True}
