@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -81,8 +83,12 @@ class GymnasiumSimAdapter(HardwareAdapter):
         obs_arr = np.asarray(obs, dtype=np.float32).reshape(-1)
         self._state_dim = int(obs_arr.shape[0])
         self._action_dim = int(np.prod(self._env.action_space.shape))
-        # Warm up offscreen OpenGL context on this pinned thread; fall back cleanly on
-        # GPU-less Windows Server hosts whose GDI OpenGL 1.1 lacks FBOs (gladLoadGL error).
+        # Warm up offscreen OpenGL context on this pinned thread; on macOS, gymnasium's
+        # OffScreenViewer calls GLFW/Cocoa which deadlocks off the main thread, and GPU-less
+        # Windows Server hosts lack OpenGL 2.0 FBOs (gladLoadGL). Fall back cleanly there.
+        if sys.platform == "darwin" and threading.current_thread() is not threading.main_thread():
+            self._headless_gl_fallback = True
+            return
         try:
             self._env.render()
             self._headless_gl_fallback = False
