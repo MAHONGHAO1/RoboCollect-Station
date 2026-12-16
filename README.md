@@ -12,12 +12,17 @@
 [![Sister Project](https://img.shields.io/badge/Downstream-RoboData%20Workbench%20v2.6-059669.svg)](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform)
 [![在线交互沙盒](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages%203D-0ea5e9.svg)](https://mahonghao1.github.io/RoboCollect-Station/)
 
-这是我针对具身智能边缘数采工程痛点从零净室写的开源采集控制面（当前版本 **`v0.4.0`**），与我的下游开源项目 **[RoboData Workbench](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform)**（PyPI `robodata-workbench==2.6.0`）共享同一套暗黑工作站视觉体系（对齐 Rerun.io / Foxglove / Linear），组成「**边缘稳态落盘（LeRobot v2.1）→ 只读质检修片与 LeRobot v3.0 精炼导出**」完整工具链。
+这是我针对具身智能边缘数采工程痛点从零净室写的开源采集控制面（当前版本 **`v0.4.1`**），与我的下游开源项目 **[RoboData Workbench](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform)**（PyPI `robodata-workbench==2.6.1`）共享同一套暗黑工作站视觉体系（对齐 Rerun.io / Foxglove / Linear），组成「**多流时间同步与手眼标定 → 边缘稳态落盘（LeRobot v2.1 + 标定/同步副文件）→ 只读质检、3D 视锥体复核与 LeRobot v3.0 精炼导出**」完整工具链。
 
 开源社区已经有很多入门硬件标定与遥操向导（如 `huggingface/leLab`、`phosphobot`），但真正在工位连续录几百条轨迹时，最常翻车的不是“怎么连上电机”，而是**边缘可靠性层**：录制前漏检磁盘或编码器、慢盘 IO 把内存撑爆 OOM、相机掉帧静默吞掉、写盘进程突然崩溃把整套 `meta/info.json` 写残。RoboCollect Station 专注把这层工程控制面打穿，而且**不需要任何真机，3 分钟就能在自己电脑上通过 DeepMind `mujoco_menagerie` 三款主流真实机械臂（Franka Emika Panda / SO-ARM100 / ALOHA 2 双臂）+ Three.js 3D 数字孪生与实时 IK 拖拽 / 游戏手柄遥操完整验证每一项故障与恢复**。
 
 ![RoboCollect Station v0.4.0 实机全链路演示：Franka Panda 3D 物理采集 → RoboData 全绿 → ALOHA 2 双臂三摄切换 → C3 强杀隔离恢复](docs/assets/robocollect-cockpit-demo.gif)
-*14 秒实机录屏：加载真实 DeepMind `mujoco_menagerie` Franka Emika Panda（7-DOF + `cam_front` + 腕部 Eye-in-Hand 相机）与 Three.js 3D 数字孪生 → 6 项班前体检通过 → 实时采集标准 LeRobot v2.1 → 一键调用本地 `RoboData` 体检获 `0 问题`全绿 → 现场热切换至 14-DOF ALOHA 2 双臂三摄 → 注入 C3 `SIGKILL` 写盘强杀进入 `QUARANTINED` → 一键隔离恢复，已提交剧集 100% 完好。*
+*14 秒实机录屏：加载真实 DeepMind `mujoco_menagerie` Franka Emika Panda（7-DOF + `cam_front` + 腕部 Eye-in-Hand 相机）与 Three.js 3D 数字孪生 → 8 项班前体检（含时间同步 + 手眼标定就绪检查）全绿 → 实时采集标准 LeRobot v2.1 并自动落盘 `meta/calibration.json` 与 `meta/sync_audit.jsonl` → 一键调用本地 `RoboData` 体检获 `0 问题`全绿 → 现场热切换至 14-DOF ALOHA 2 双臂三摄 → 注入 C3 `SIGKILL` 写盘强杀进入 `QUARANTINED` → 一键隔离恢复，已提交剧集 100% 完好。*
+
+> **v0.4.1 新增多流时间同步与手眼空间标定套件**：
+> - **软对齐双阈值时间同步引擎**：内置 `ApproximateTimeSynchronizer` 与多路异步 USB 线程采集；`≤ 15 ms` 理想绿灯，`15–80 ms` 保留珍贵真机轨迹并标 `DEGRADED`、逐帧记入 `meta/sync_audit.jsonl` 供下游 `RoboData` 审计，`> 500 ms` 触发掉流告警；
+> - **Eye-to-Hand & Eye-in-Hand (`AX=XB`) 空间标定**：仿真模式零手动自动导出 MuJoCo 精确真值内/外参（`0.00 px`），并支持驾驶舱 / MCP 一键跑**虚拟 ChArUco 标定板反解自检**（实测 Eye-to-Hand `1.82 mm / 0.10°`、Eye-in-Hand `AX=XB` `0.47 mm / 0.14°`）；真机提供可打印 ChArUco PNG 与 `~/.robocollect/calibrations/` 跨会话持久化；
+> - **8 项班前体检与 3D 相机视锥体**：新增 `time_sync_health` + `spatial_calibration_ready`（支持一键开启 `Strict Calib & Sync Gate` 硬拦截 `HTTP 409`），3D 数字孪生实时渲染天蓝（固定机位）/ 琥珀（腕部随动）相机视锥体。
 
 ```bash
 # 零硬件 3 分钟上手（不强绑重型物理引擎或 OpenCV）

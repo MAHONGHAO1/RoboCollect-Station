@@ -1,6 +1,6 @@
-import { CheckCircle2, Gamepad2, Globe, Moon, ShieldAlert, ShieldCheck, Sun } from 'lucide-react';
+import { CheckCircle2, Crosshair, Gamepad2, Globe, Moon, ShieldAlert, ShieldCheck, Sun } from 'lucide-react';
 import { pickText, stateBadgeStyle, type Lang } from './i18n';
-import type { AdapterInfo, PreflightReport, SessionState } from './types';
+import type { AdapterInfo, PreflightReport, SessionState, StationCalibrationInfo, SyncStatus } from './types';
 
 interface TopPreflightBarProps {
   lang: Lang;
@@ -11,6 +11,8 @@ interface TopPreflightBarProps {
   adapter: AdapterInfo;
   availableAdapters: AdapterInfo[];
   preflight: PreflightReport | null;
+  syncStatus?: SyncStatus;
+  calibration?: StationCalibrationInfo | null;
   gamepadConnected: boolean;
   gamepadName: string;
   busy: boolean;
@@ -19,6 +21,7 @@ interface TopPreflightBarProps {
   onSelectAdapter: (adapterId: string) => void;
   onSelectEnv: (envId: string) => void;
   onRunPreflight: () => void;
+  onOpenCalibModal: () => void;
 }
 
 export function TopPreflightBar({
@@ -30,6 +33,8 @@ export function TopPreflightBar({
   adapter,
   availableAdapters,
   preflight,
+  syncStatus,
+  calibration,
   gamepadConnected,
   gamepadName,
   busy,
@@ -38,10 +43,14 @@ export function TopPreflightBar({
   onSelectAdapter,
   onSelectEnv,
   onRunPreflight,
+  onOpenCalibModal,
 }: TopPreflightBarProps) {
   const badge = stateBadgeStyle(state);
   const canSwitch = state === 'IDLE' || state === 'ARMED';
   const pfPassed = preflight?.passed ?? false;
+  const totalChecks = preflight?.checks.length || 8;
+  const calReady = Boolean(calibration && calibration.source !== 'uncalibrated' && Object.keys(calibration.cameras || {}).length > 0);
+  const skewMs = syncStatus?.latest_skew_ms ?? 0;
   const envOptions = adapter.env_options || [];
 
   return (
@@ -140,8 +149,23 @@ export function TopPreflightBar({
         >
           {pfPassed ? <ShieldCheck className="w-3.5 h-3.5" /> : <ShieldAlert className="w-3.5 h-3.5" />}
           {pfPassed
-            ? pickText(lang, '体检 6/6 通过', 'Preflight 6/6 OK')
-            : pickText(lang, '运行班前体检', 'Run 6-Point Preflight')}
+            ? pickText(lang, `体检 ${totalChecks}/${totalChecks} 通过`, `Preflight ${totalChecks}/${totalChecks} OK`)
+            : pickText(lang, '运行 8 项班前体检', 'Run 8-Point Preflight')}
+        </button>
+
+        <button
+          type="button"
+          data-testid="open-calib-sync-btn"
+          onClick={onOpenCalibModal}
+          className="inline-flex items-center gap-1 mono text-[10px] font-medium px-2 py-1 rounded border cursor-pointer"
+          style={{
+            background: calReady ? 'var(--ok-soft)' : 'var(--warn-soft)',
+            borderColor: calReady ? 'var(--ok)' : 'var(--warn)',
+            color: calReady ? 'var(--ok)' : 'var(--warn)',
+          }}
+        >
+          <Crosshair className="w-3 h-3" />
+          {calReady ? `SYNC ${skewMs.toFixed(1)}ms · CALIB` : pickText(lang, '标定/同步', 'SYNC/CALIB')}
         </button>
 
         {preflight && (

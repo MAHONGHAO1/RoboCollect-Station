@@ -37,6 +37,7 @@ class TelemetryHub:
             "frames_captured": 0,
             "frames_written": 0,
             "frames_dropped": 0,
+            "sync_skew_ms": 0.0,
         }
 
     def reset(self, *, target_fps: int, writer_pid: int = 0) -> None:
@@ -59,6 +60,7 @@ class TelemetryHub:
         frames_captured: int,
         frames_written: int,
         frames_dropped: int,
+        sync_skew_ms: float = 0.0,
     ) -> dict[str, Any]:
         point: dict[str, Any] = {
             "ts_s": round(elapsed_s, 3),
@@ -76,6 +78,7 @@ class TelemetryHub:
             "frames_captured": frames_captured,
             "frames_written": frames_written,
             "frames_dropped": frames_dropped,
+            "sync_skew_ms": round(float(sync_skew_ms), 3),
         }
         self._latest = point
         self._ring.append(point)

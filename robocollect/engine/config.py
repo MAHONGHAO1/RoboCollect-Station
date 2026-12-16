@@ -27,6 +27,7 @@ class SessionConfig:
     task_prompt: str
     queue_capacity: int
     adapter_options: dict[str, Any] = field(default_factory=dict)
+    strict_calib_sync: bool = False
 
     def create_adapter(self, adapter_id: str) -> HardwareAdapter:
         adapter = create_adapter(
@@ -51,6 +52,7 @@ class SessionConfig:
         task_prompt: str | None = None,
         output_dir: Path | None = None,
         env_id: str | None = None,
+        strict_calib_sync: bool | None = None,
     ) -> tuple[HardwareAdapter, DatasetSink, bool]:
         """Apply partial updates and return ``(adapter, sink, hardware_changed)``."""
         recreate, hw_changed = False, False
@@ -73,6 +75,9 @@ class SessionConfig:
         if output_dir is not None:
             self.paths = SessionPaths.from_raw(output_dir)
             self.paths.ensure_root()
+            hw_changed = True
+        if strict_calib_sync is not None and bool(strict_calib_sync) != self.strict_calib_sync:
+            self.strict_calib_sync = bool(strict_calib_sync)
             hw_changed = True
 
         adapter = current_adapter

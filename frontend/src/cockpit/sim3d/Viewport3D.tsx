@@ -1,28 +1,35 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Box, Hand, RotateCcw, Sparkles } from 'lucide-react';
+import { Box, Eye, Hand, RotateCcw, Sparkles } from 'lucide-react';
 import { pickText, type Lang } from '../i18n';
-import type { Scene3DState, TeleopCommand } from '../types';
+import type { Scene3DState, StationCalibrationInfo, TeleopCommand } from '../types';
 import { buildDigitalTwinRig, type DigitalTwinRig } from './armMeshBuilder';
+import { syncCameraFrustums } from './frustumBuilder';
 import { applyCameraPreset, type CamPreset, syncDigitalTwin, threeToMj } from './twinSync';
 
 interface Viewport3DProps {
   lang: Lang;
   robotProfile: string;
   scene3d?: Scene3DState;
+  calibration?: StationCalibrationInfo | null;
   onTeleopCommand: (cmd: TeleopCommand) => void;
 }
 
-export function Viewport3D({ lang, robotProfile, scene3d, onTeleopCommand }: Viewport3DProps) {
+export function Viewport3D({ lang, robotProfile, scene3d, calibration, onTeleopCommand }: Viewport3DProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const scene3dRef = useRef<Scene3DState | undefined>(scene3d);
+  const calibRef = useRef<StationCalibrationInfo | null | undefined>(calibration);
   const onCmdRef = useRef(onTeleopCommand);
   const camCtrlRef = useRef<{ cam: THREE.PerspectiveCamera; ctrl: OrbitControls } | null>(null);
   const [webglReady, setWebglReady] = useState(true);
   const [dragging, setDragging] = useState(false);
+  const [showFrustums, setShowFrustums] = useState(true);
+  const showFrustumsRef = useRef(true);
 
   scene3dRef.current = scene3d;
+  calibRef.current = calibration;
+  showFrustumsRef.current = showFrustums;
   onCmdRef.current = onTeleopCommand;
 
   useEffect(() => {
@@ -64,7 +71,8 @@ export function Viewport3D({ lang, robotProfile, scene3d, onTeleopCommand }: Vie
     scene.add(hemi, key, rim);
 
     const rig: DigitalTwinRig = buildDigitalTwinRig(robotProfile);
-    scene.add(rig.root);
+    const frustumGroup = new THREE.Group();
+    scene.add(rig.root, frustumGroup);
 
     const raycaster = new THREE.Raycaster();
     const dragPlane = new THREE.Plane();
@@ -84,12 +92,8 @@ export function Viewport3D({ lang, robotProfile, scene3d, onTeleopCommand }: Vie
       raycaster.setFromCamera(pointerNdc(ev), cam);
       const hits = raycaster.intersectObjects(rig.targetOrb.children, true);
       if (hits.length > 0) {
-        isDraggingGizmo = true;
-        setDragging(true);
-        controls.enabled = false;
-        const normal = ev.shiftKey
-          ? cam.getWorldDirection(new THREE.Vector3()).setY(0).normalize()
-          : new THREE.Vector3(0, 1, 0);
+        isDraggingGizmo = true; setDragging(true); controls.enabled = false;
+        const normal = ev.shiftKey ? cam.getWorldDirection(new THREE.Vector3()).setY(0).normalize() : new THREE.Vector3(0, 1, 0);
         dragPlane.setFromNormalAndCoplanarPoint(normal, rig.targetOrb.position);
         renderer.domElement.setPointerCapture(ev.pointerId);
       }
@@ -108,14 +112,8 @@ export function Viewport3D({ lang, robotProfile, scene3d, onTeleopCommand }: Vie
 
     const onPointerUp = (ev: PointerEvent) => {
       if (!isDraggingGizmo) return;
-      isDraggingGizmo = false;
-      setDragging(false);
-      controls.enabled = true;
-      try {
-        renderer.domElement.releasePointerCapture(ev.pointerId);
-      } catch {
-        // Pointer already released
-      }
+      isDraggingGizmo = false; setDragging(false); controls.enabled = true;
+      try { renderer.domElement.releasePointerCapture(ev.pointerId); } catch { /* already released */ }
     };
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
@@ -136,6 +134,7 @@ export function Viewport3D({ lang, robotProfile, scene3d, onTeleopCommand }: Vie
     let rafId = 0;
     const renderLoop = () => {
       syncDigitalTwin(rig, scene3dRef.current);
+      syncCameraFrustums(frustumGroup, calibRef.current, scene3dRef.current, showFrustumsRef.current);
       controls.update();
       renderer.render(scene, cam);
       rafId = window.requestAnimationFrame(renderLoop);
@@ -143,14 +142,11 @@ export function Viewport3D({ lang, robotProfile, scene3d, onTeleopCommand }: Vie
     rafId = window.requestAnimationFrame(renderLoop);
 
     return () => {
-      window.cancelAnimationFrame(rafId);
-      ro?.disconnect();
+      window.cancelAnimationFrame(rafId); ro?.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
-      controls.dispose();
-      renderer.dispose();
-      camCtrlRef.current = null;
+      controls.dispose(); renderer.dispose(); camCtrlRef.current = null;
     };
   }, [robotProfile]);
 
@@ -212,6 +208,20 @@ export function Viewport3D({ lang, robotProfile, scene3d, onTeleopCommand }: Vie
           ))}
           <button
             type="button"
+            data-testid="toggle-frustums-btn"
+            onClick={() => setShowFrustums((v) => !v)}
+            className="inline-flex items-center gap-1 mono text-[10px] px-1.5 py-0.5 rounded border cursor-pointer"
+            style={{
+              background: showFrustums ? 'var(--accent-soft)' : 'rgba(17,20,25,0.86)',
+              borderColor: showFrustums ? 'var(--accent)' : 'var(--border-strong)',
+              color: showFrustums ? 'var(--accent)' : '#98a2b3',
+            }}
+          >
+            <Eye className="w-3 h-3" />
+            FRUSTUM
+          </button>
+          <button
+            type="button"
             data-testid="toggle-teleop-mode-btn"
             onClick={() => onTeleopCommand({ mode: mode === 'teleop' ? 'expert' : 'teleop' })}
             className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded border cursor-pointer"
@@ -222,9 +232,7 @@ export function Viewport3D({ lang, robotProfile, scene3d, onTeleopCommand }: Vie
             }}
           >
             {mode === 'teleop' ? <Hand className="w-3 h-3" /> : <Sparkles className="w-3 h-3" />}
-            {mode === 'teleop'
-              ? pickText(lang, '切回自动专家', 'Resume Expert')
-              : pickText(lang, '切入 IK 遥操', 'IK Teleop')}
+            {mode === 'teleop' ? pickText(lang, '切回自动专家', 'Resume Expert') : pickText(lang, '切入 IK 遥操', 'IK Teleop')}
           </button>
           <button
             type="button"

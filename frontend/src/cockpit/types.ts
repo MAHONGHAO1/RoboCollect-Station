@@ -73,6 +73,63 @@ export interface TelemetryPoint {
   frames_captured: number;
   frames_written: number;
   frames_dropped: number;
+  sync_skew_ms?: number;
+}
+
+export interface SyncStatus {
+  mode: string;
+  clock_source?: string;
+  latest_skew_ms: number;
+  max_skew_ms: number;
+  ideal_threshold_ms: number;
+  degraded_threshold_ms: number;
+  stale_threshold_ms?: number;
+  status: string;
+  degraded_frames?: number;
+  stale_frames?: number;
+}
+
+export interface CameraCalibrationInfo {
+  mount_type: string;
+  parent_frame: string;
+  width: number;
+  height: number;
+  intrinsics_k: number[][];
+  distortion_model: string;
+  dist_coeffs: number[];
+  extrinsics_4x4: number[][];
+  reprojection_error_px: number;
+  fovy_deg?: number;
+}
+
+export interface StationCalibrationInfo {
+  schema_version?: number;
+  source: string;
+  robot_type: string;
+  calibrated_at_iso?: string;
+  cameras: Record<string, CameraCalibrationInfo>;
+  board_spec?: Record<string, unknown>;
+}
+
+export interface VirtualCharucoResult {
+  passed: boolean;
+  robot_id: string;
+  eye_to_hand: {
+    translation_error_mm: number;
+    rotation_error_deg: number;
+    reprojection_error_px: number;
+    corners_detected: number;
+  };
+  eye_in_hand_ax_xb: {
+    poses_used: number;
+    translation_error_mm: number;
+    rotation_error_deg: number;
+    mean_reprojection_error_px: number;
+  };
+}
+
+export interface LiveCharucoDetectResult {
+  cameras: Record<string, { detected: boolean; num_corners: number; num_markers: number }>;
 }
 
 export interface Arm3DSnapshot {
@@ -151,6 +208,9 @@ export interface SessionSnapshot {
   camera_status: Record<string, string>;
   joint_preview: number[];
   scene_3d?: Scene3DState;
+  sync_status?: SyncStatus;
+  calibration?: StationCalibrationInfo | null;
+  strict_calib_sync?: boolean;
   episodes: EpisodeRow[];
   quarantined_runs: QuarantinedRun[];
   incidents: IncidentEntry[];

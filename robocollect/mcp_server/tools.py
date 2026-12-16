@@ -9,6 +9,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from ..bench import run_steady_state_benchmark
+from ..calibration import run_virtual_charuco_verification
 from ..faults.verify import verify_chaos_suite
 from .backend import SessionBackend, record_timed_episode
 
@@ -30,6 +31,9 @@ def _compact_snapshot(snap: dict[str, Any], mode_label: str) -> dict[str, Any]:
         "preflight_failed_ids": (snap.get("preflight") or {}).get("failed_ids", []),
         "chaos": snap.get("chaos"),
         "telemetry": snap.get("telemetry"),
+        "sync_status": snap.get("sync_status") or {},
+        "calibration_source": (snap.get("calibration") or {}).get("source", "uncalibrated"),
+        "strict_calib_sync": bool(snap.get("strict_calib_sync", False)),
         "scene_3d": snap.get("scene_3d") or {},
         "episodes_count": len(snap.get("episodes") or []),
         "episodes": snap.get("episodes"),
@@ -117,7 +121,7 @@ def _register_read_and_config_tools(
 
     @mcp.tool(
         name="run_preflight",
-        description="Run the 6-point hardware/IO preflight gate to transition IDLE -> ARMED.",
+        description="Run the 8-point hardware/IO/sync/calib preflight gate (IDLE -> ARMED).",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True),
     )
     def run_preflight() -> dict[str, Any]:
@@ -153,13 +157,13 @@ def _register_recording_tools(mcp: FastMCP, backend: SessionBackend) -> None:
     @mcp.tool(
         name="run_verification",
         description=(
-            "Run sandboxed deterministic chaos verification (C1-C6) or steady-state "
-            "throughput benchmark."
+            "Run sandboxed deterministic chaos verification (C1-C6), steady-state benchmark, "
+            "or virtual ChArUco Eye-to-Hand & Eye-in-Hand AX=XB calibration self-verification."
         ),
         annotations=_READ_ONLY,
     )
     def run_verification(
-        suite: Literal["chaos", "bench"] = "chaos",
+        suite: Literal["chaos", "bench", "calibration"] = "chaos",
         duration_s: float = 3.0,
         fps: int = 30,
         width: int = 320,
@@ -167,6 +171,8 @@ def _register_recording_tools(mcp: FastMCP, backend: SessionBackend) -> None:
         output_dir: str | None = None,
     ) -> dict[str, Any]:
         target = Path(output_dir) if output_dir else None
+        if suite == "calibration":
+            return run_virtual_charuco_verification()
         if suite == "bench":
             return run_steady_state_benchmark(
                 duration_s=max(1.0, min(60.0, float(duration_s))),

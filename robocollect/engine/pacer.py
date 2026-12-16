@@ -8,6 +8,7 @@ from collections.abc import Callable
 
 from ..adapters.protocol import CapturedStep, HardwareAdapter
 from ..faults.protocol import FaultPipeline
+from ..sync import EpisodeSyncAudit
 from .state_machine import SessionState, SessionStateMachine
 from .telemetry import TelemetryHub
 from .writer_ipc import IsolatedWriterHandle
@@ -19,13 +20,21 @@ def _update_degraded_state(
     *,
     cam_dropped: bool,
     queue_ratio: float,
+    sync_skewed: bool = False,
 ) -> None:
-    if cam_dropped or queue_ratio >= 0.5:
+    if cam_dropped or queue_ratio >= 0.5 or sync_skewed:
         if sm.state == SessionState.RECORDING:
-            reason = "camera_dropout" if cam_dropped else "queue_backpressure"
+            if cam_dropped:
+                reason = "camera_dropout"
+            elif sync_skewed:
+                reason = "sync_skew"
+            else:
+                reason = "queue_backpressure"
             sm.transition(SessionState.DEGRADED, reason=reason)
             if reason == "queue_backpressure":
                 log_incident("chaos_c2", f"Queue high watermark ({int(queue_ratio * 100)}%)")
+            elif reason == "sync_skew":
+                log_incident("sync_skew", "Cross-stream timestamp skew exceeded max_skew_ms")
     elif sm.state == SessionState.DEGRADED and queue_ratio <= 0.25:
         sm.transition(SessionState.RECORDING, reason="degradation_cleared")
 
@@ -57,6 +66,7 @@ def run_capture_loop(
     stop_event: threading.Event,
     on_step: Callable[[CapturedStep], None],
     log_incident: Callable[[str, str], None],
+    sync_audit: EpisodeSyncAudit | None = None,
 ) -> None:
     """Execute paced hardware sampling loop until stop_event is set or writer dies."""
     dt = 1.0 / float(fps)
@@ -82,6 +92,14 @@ def run_capture_loop(
         ts_offset_s += outcome.timestamp_shift_s
 
         on_step(step)
+        sync_skewed = False
+        if sync_audit is not None:
+            sync_skewed = sync_audit.record(
+                step_idx,
+                skew_ms=step.sync_skew_ms,
+                sync_mode=step.sync_mode,
+                per_stream_offset_ms=step.per_stream_offset_ms,
+            )
         writer.submit_frame(step.timestamp_s, step.state, step.action, step.images)
         step_idx += 1
 
@@ -90,8 +108,15 @@ def run_capture_loop(
         prev_tick = tick_start
         q_depth = writer.queue_depth()
         q_ratio = q_depth / float(writer.queue_capacity)
+        stream_dropped = outcome.camera_dropped or any(
+            st in ("dropped", "stale") for st in step.camera_status.values()
+        )
         _update_degraded_state(
-            sm, log_incident, cam_dropped=outcome.camera_dropped, queue_ratio=q_ratio
+            sm,
+            log_incident,
+            cam_dropped=stream_dropped,
+            queue_ratio=q_ratio,
+            sync_skewed=sync_skewed,
         )
         telemetry.record(
             elapsed_s=tick_start - t_start,
@@ -105,6 +130,7 @@ def run_capture_loop(
             frames_captured=step_idx,
             frames_written=writer.frames_written,
             frames_dropped=writer.frames_dropped,
+            sync_skew_ms=step.sync_skew_ms,
         )
         sleep_s = (t_start + step_idx * dt) - time.perf_counter()
         if sleep_s > 0.0:

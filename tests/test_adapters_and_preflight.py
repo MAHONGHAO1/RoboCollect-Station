@@ -66,7 +66,7 @@ def test_preflight_passes_and_blocks_injected_faults(tmp_path: Path) -> None:
     try:
         ok_rep = run_preflight(adapter, output_dir=tmp_path / "ok")
         assert ok_rep.passed is True
-        assert len(ok_rep.checks) == 6
+        assert len(ok_rep.checks) == 8
         assert ok_rep.to_dict()["failed_ids"] == []
 
         disk_fail = run_preflight(

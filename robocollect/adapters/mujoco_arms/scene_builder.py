@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 
+from ...calibration import extract_mujoco_calibration
 from .procedural_mjcf import build_procedural_xml
 from .profiles import RobotProfile
 
@@ -27,6 +28,7 @@ class SceneHandles:
     cube_body_id: int
     cube_qpos_adr: int
     camera_names: dict[str, str]
+    calibration: dict[str, Any]
 
 
 def _lookat_xyaxes(
@@ -202,7 +204,9 @@ def _resolve_initial_pose(
     return data.qpos.copy(), data.ctrl.copy()
 
 
-def build_robot_scene(profile: RobotProfile) -> SceneHandles:
+def build_robot_scene(
+    profile: RobotProfile, *, width: int = 360, height: int = 270
+) -> SceneHandles:
     """Compile MuJoCo model and resolve site, actuator-DOF, cube, and camera handles."""
     import mujoco
 
@@ -237,18 +241,16 @@ def build_robot_scene(profile: RobotProfile) -> SceneHandles:
     cube_jnt_id = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "rc_cube_joint"))
     cube_qpos_adr = int(model.jnt_qposadr[cube_jnt_id]) if cube_jnt_id >= 0 else -1
     camera_names = {le_key: mj_cam for le_key, mj_cam in profile.camera_map}
+    cal = extract_mujoco_calibration(
+        mujoco, model, data, robot_type=profile.robot_type,
+        camera_map=profile.camera_map, width=width, height=height, ee_site_ids=site_ids,
+    ).to_dict()
 
     return SceneHandles(
-        model=model,
-        data=data,
-        asset_source=asset_source,
-        site_ids=site_ids,
-        arm_dof_ids=arm_dof_ids,
-        home_qpos=home_qpos,
-        home_ctrl=home_ctrl,
-        cube_body_id=cube_body_id,
-        cube_qpos_adr=cube_qpos_adr,
-        camera_names=camera_names,
+        model=model, data=data, asset_source=asset_source, site_ids=site_ids,
+        arm_dof_ids=arm_dof_ids, home_qpos=home_qpos, home_ctrl=home_ctrl,
+        cube_body_id=cube_body_id, cube_qpos_adr=cube_qpos_adr,
+        camera_names=camera_names, calibration=cal,
     )
 
 

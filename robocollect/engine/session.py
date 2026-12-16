@@ -13,12 +13,14 @@ from ..faults.builtin import ChaosConfig, build_default_fault_pipeline
 from ..preflight import PreflightReport, run_preflight
 from ..sinks.protocol import DatasetSink
 from ..sinks.registry import create_sink
+from ..sync import EpisodeSyncAudit
 from .config import SessionConfig
 from .file_lock import dataset_lock
 from .pacer import run_capture_loop
 from .paths import SessionPaths
 from .preview import encode_preview_jpegs
 from .recovery import list_pending_staging, recover_orphan_staging
+from .sidecars import persist_episode_sidecars
 from .snapshot import build_session_snapshot
 from .state_machine import InvalidStateError, SessionState, SessionStateMachine
 from .telemetry import TelemetryHub
@@ -29,16 +31,9 @@ class EdgeSessionController:
     """Thread-safe coordinator owning one edge recording session lifecycle."""
 
     def __init__(
-        self,
-        *,
-        output_dir: Path,
-        adapter_id: str = "synthetic",
-        sink_id: str = "lerobot_v21",
-        fps: int = 30,
-        width: int = 640,
-        height: int = 480,
-        task_prompt: str = "pick_and_place_demo",
-        queue_capacity: int = 64,
+        self, *, output_dir: Path, adapter_id: str = "synthetic", sink_id: str = "lerobot_v21",
+        fps: int = 30, width: int = 640, height: int = 480,
+        task_prompt: str = "pick_and_place_demo", queue_capacity: int = 64,
         adapter_options: dict[str, Any] | None = None,
     ) -> None:
         self._lock = threading.RLock()
@@ -65,6 +60,7 @@ class EdgeSessionController:
         self._latest_step: CapturedStep | None = None
         self._incidents: deque[dict[str, Any]] = deque(maxlen=60)
         self._last_receipt: dict[str, Any] | None = None
+        self._sync_audit = EpisodeSyncAudit()
         self._preview_tick = 0
         self._recover_on_startup()
 
@@ -99,14 +95,10 @@ class EdgeSessionController:
         self._capture_thread = None
 
     def configure(
-        self,
-        *,
-        adapter_id: str | None = None,
-        sink_id: str | None = None,
-        fps: int | None = None,
-        task_prompt: str | None = None,
-        output_dir: Path | None = None,
-        env_id: str | None = None,
+        self, *, adapter_id: str | None = None, sink_id: str | None = None,
+        fps: int | None = None, task_prompt: str | None = None,
+        output_dir: Path | None = None, env_id: str | None = None,
+        strict_calib_sync: bool | None = None,
     ) -> dict[str, Any]:
         with self._lock:
             if self._sm.state not in (SessionState.IDLE, SessionState.ARMED):
@@ -114,8 +106,8 @@ class EdgeSessionController:
             old_adapter = self._adapter
             self._adapter, self._sink, hw_changed = self._cfg.apply_patch(
                 current_adapter=self._adapter, current_sink=self._sink,
-                adapter_id=adapter_id, sink_id=sink_id, fps=fps,
-                task_prompt=task_prompt, output_dir=output_dir, env_id=env_id,
+                adapter_id=adapter_id, sink_id=sink_id, fps=fps, task_prompt=task_prompt,
+                output_dir=output_dir, env_id=env_id, strict_calib_sync=strict_calib_sync,
             )
             if self._adapter is not old_adapter:
                 self._latest_step = None
@@ -155,11 +147,10 @@ class EdgeSessionController:
             self._sm.transition(SessionState.PREFLIGHT, reason="preflight_requested")
             overrides = self._faults.preflight_overrides()
             report = run_preflight(
-                self._adapter,
-                output_dir=self._cfg.paths.root,
-                sink_id=self._sink.sink_id,
+                self._adapter, output_dir=self._cfg.paths.root, sink_id=self._sink.sink_id,
                 inject_disk_low=overrides.get("inject_disk_low", False),
                 inject_encoder_fail=overrides.get("inject_encoder_fail", False),
+                strict_calib_sync=self._cfg.strict_calib_sync,
             )
             self._sm.record_preflight_result(report)
             if report.passed:
@@ -187,14 +178,13 @@ class EdgeSessionController:
             self._active_episode_index = job.allocation.episode_index
             self._stop_event.clear()
             self._faults.reset_for_run()
+            self._sync_audit.reset(sync_mode=str(self._adapter.get_sync_status()["sync_mode"]))
             self._telemetry.reset(target_fps=self._adapter.info().fps, writer_pid=pid)
             self._sm.transition(SessionState.RECORDING, reason="recording_started")
             self._spawn_capture_thread(run_id, writer)
             return {
-                "run_id": run_id,
-                "episode_index": job.allocation.episode_index,
-                "writer_pid": pid,
-                "state": self._sm.state.value,
+                "run_id": run_id, "episode_index": job.allocation.episode_index,
+                "writer_pid": pid, "state": self._sm.state.value,
             }
 
     def _kill_active_writer(self) -> None:
@@ -207,7 +197,7 @@ class EdgeSessionController:
             "fps": self._adapter.info().fps, "adapter": self._adapter, "writer": writer,
             "faults": self._faults, "sm": self._sm, "telemetry": self._telemetry,
             "stop_event": self._stop_event, "on_step": self._set_latest_step,
-            "log_incident": self._log_incident,
+            "log_incident": self._log_incident, "sync_audit": self._sync_audit,
         }
         self._capture_thread = threading.Thread(
             target=run_capture_loop, kwargs=kwargs, name=f"rc-{run_id}", daemon=True
@@ -231,7 +221,14 @@ class EdgeSessionController:
         with self._lock:
             self._writer = self._active_run_id = self._active_episode_index = None
             if result.get("ok"):
-                self._last_receipt = result.get("receipt")
+                receipt = result.get("receipt") or {}
+                self._last_receipt = receipt
+                ep_i = int(receipt.get("episode_index", 0))
+                persist_episode_sidecars(
+                    self._cfg.paths.root, episode_index=ep_i,
+                    calibration=self._adapter.get_calibration(),
+                    sync_audit=self._sync_audit.summary(episode_index=ep_i),
+                )
                 self._sm.transition(SessionState.ARMED, reason="episode_committed")
             else:
                 self._sm.transition(SessionState.QUARANTINED, reason="finalize_failed")

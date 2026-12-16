@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import { cockpitApi, IS_STATIC_DEMO } from './cockpit/api';
+import { CalibrationSyncModal } from './cockpit/CalibrationSyncModal';
 import { CameraTelemetryStage } from './cockpit/CameraTelemetryStage';
 import { ChaosSandboxCard } from './cockpit/ChaosSandboxCard';
 import { EpisodeLedgerCard } from './cockpit/EpisodeLedgerCard';
@@ -18,22 +19,11 @@ import type {
 import { useGamepadTeleop } from './cockpit/useGamepadTeleop';
 
 const KEY_TO_DELTA: Record<string, [number, number, number]> = {
-  ArrowUp: [0, 1, 0],
-  w: [0, 1, 0],
-  W: [0, 1, 0],
-  ArrowDown: [0, -1, 0],
-  s: [0, -1, 0],
-  S: [0, -1, 0],
-  ArrowLeft: [-1, 0, 0],
-  a: [-1, 0, 0],
-  A: [-1, 0, 0],
-  ArrowRight: [1, 0, 0],
-  d: [1, 0, 0],
-  D: [1, 0, 0],
-  q: [0, 0, -1],
-  Q: [0, 0, -1],
-  e: [0, 0, 1],
-  E: [0, 0, 1],
+  ArrowUp: [0, 1, 0], w: [0, 1, 0], W: [0, 1, 0],
+  ArrowDown: [0, -1, 0], s: [0, -1, 0], S: [0, -1, 0],
+  ArrowLeft: [-1, 0, 0], a: [-1, 0, 0], A: [-1, 0, 0],
+  ArrowRight: [1, 0, 0], d: [1, 0, 0], D: [1, 0, 0],
+  q: [0, 0, -1], Q: [0, 0, -1], e: [0, 0, 1], E: [0, 0, 1],
 };
 
 export function App() {
@@ -44,6 +34,7 @@ export function App() {
   const [history, setHistory] = useState<TelemetryPoint[]>([]);
   const [taskPrompt, setTaskPrompt] = useState('pick_cube_to_tray_franka_panda');
   const [handoff, setHandoff] = useState<RoboDataHandoffResult | null>(null);
+  const [calibOpen, setCalibOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -90,16 +81,10 @@ export function App() {
 
   const runAction = useCallback(
     async (fn: () => Promise<void>) => {
-      setBusy(true);
-      setErrorMsg('');
-      try {
-        await fn();
-        await refreshState();
-      } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : String(err));
-      } finally {
-        setBusy(false);
-      }
+      setBusy(true); setErrorMsg('');
+      try { await fn(); await refreshState(); }
+      catch (err) { setErrorMsg(err instanceof Error ? err.message : String(err)); }
+      finally { setBusy(false); }
     },
     [refreshState],
   );
@@ -170,28 +155,21 @@ export function App() {
         adapter={snap.adapter}
         availableAdapters={snap.available_adapters}
         preflight={snap.preflight}
+        syncStatus={snap.sync_status}
+        calibration={snap.calibration}
         gamepadConnected={gamepad.connected}
         gamepadName={gamepad.name}
         busy={busy}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         onToggleLang={() => setLang((l) => (l === 'zh' ? 'en' : 'zh'))}
         onSelectAdapter={(adapterId) =>
-          void runAction(async () => {
-            setFrames({});
-            await cockpitApi.updateConfig({ adapter_id: adapterId });
-          })
+          void runAction(async () => { setFrames({}); await cockpitApi.updateConfig({ adapter_id: adapterId }); })
         }
         onSelectEnv={(envId) =>
-          void runAction(async () => {
-            setFrames({});
-            await cockpitApi.updateConfig({ env_id: envId });
-          })
+          void runAction(async () => { setFrames({}); await cockpitApi.updateConfig({ env_id: envId }); })
         }
-        onRunPreflight={() =>
-          void runAction(async () => {
-            await cockpitApi.runPreflight();
-          })
-        }
+        onRunPreflight={() => void runAction(async () => { await cockpitApi.runPreflight(); })}
+        onOpenCalibModal={() => setCalibOpen(true)}
       />
 
       {errorMsg && (
@@ -219,6 +197,7 @@ export function App() {
               frames={frames}
               jointPreview={snap.joint_preview}
               scene3d={snap.scene_3d}
+              calibration={snap.calibration}
               telemetry={snap.telemetry}
               history={history}
               onNudgeControl={(dx, dy) => void cockpitApi.sendControl(dx, dy)}
@@ -287,6 +266,22 @@ export function App() {
           </Panel>
         </Group>
       </main>
+      <CalibrationSyncModal
+        lang={lang}
+        open={calibOpen}
+        syncStatus={snap.sync_status}
+        calibration={snap.calibration}
+        strictGate={Boolean(snap.strict_calib_sync)}
+        busy={busy}
+        onClose={() => setCalibOpen(false)}
+        onToggleStrictGate={(enabled) =>
+          void runAction(async () => {
+            await cockpitApi.updateConfig({ strict_calib_sync: enabled });
+          })
+        }
+        onVerifySim={() => cockpitApi.verifySimCharuco()}
+        onDetectLive={() => cockpitApi.detectLiveCharuco()}
+      />
     </div>
   );
 }

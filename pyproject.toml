@@ -1,6 +1,6 @@
 [project]
 name = "robocollect-station"
-version = "0.4.0"
+version = "0.4.1"
 description = "Process-isolated, bounded-memory embodied AI edge data collector with chaos fault injection and native LeRobot v2.1 output for RoboData Workbench"
 readme = "README.md"
 license = "MIT"

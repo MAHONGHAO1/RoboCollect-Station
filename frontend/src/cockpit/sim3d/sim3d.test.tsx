@@ -2,9 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { render, waitFor } from '@testing-library/react';
 import { buildDigitalTwinRig } from './armMeshBuilder';
+import { syncCameraFrustums } from './frustumBuilder';
 import { syncDigitalTwin, threeToMj } from './twinSync';
 import { useGamepadTeleop } from '../useGamepadTeleop';
 import { applyBrowserTeleop, createBrowserArmState, stepBrowserScene3d } from '../../demo/browserKinematics';
+import { buildStaticCalibration } from '../../demo/staticCalibration';
 import { renderStaticCameraSvg } from '../../demo/staticFrames';
 
 function GamepadHarness({
@@ -38,6 +40,14 @@ describe('3D digital twin, browser IK kinematics, and WebGamepad teleop', () => 
       }
       expect(phases.size).toBeGreaterThanOrEqual(4);
       expect(rig.trailCount).toBeGreaterThan(0);
+
+      const frustumGroup = new THREE.Group();
+      const cal = buildStaticCalibration(profile);
+      const lastScene = stepBrowserScene3d(armState, 20, 'mujoco_arm');
+      syncCameraFrustums(frustumGroup, cal, lastScene, true);
+      expect(frustumGroup.children.length).toBe(Object.keys(cal.cameras).length);
+      syncCameraFrustums(frustumGroup, cal, lastScene, false);
+      expect(frustumGroup.visible).toBe(false);
 
       applyBrowserTeleop(armState, { target_x: 0.35, target_y: 0.05, target_z: 0.15, gripper: 0.1 });
       expect(armState.controlMode).toBe('teleop');

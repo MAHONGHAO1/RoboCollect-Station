@@ -3,6 +3,7 @@ import type {
   ChaosConfig,
   EpisodeRow,
   IncidentEntry,
+  LiveCharucoDetectResult,
   PreflightReport,
   QuarantinedRun,
   RoboDataHandoffResult,
@@ -11,6 +12,7 @@ import type {
   TeleopCommand,
   TelemetryPoint,
   TelemetryWsPacket,
+  VirtualCharucoResult,
 } from '../cockpit/types';
 import {
   applyBrowserTeleop,
@@ -18,6 +20,12 @@ import {
   createBrowserArmState,
   stepBrowserScene3d,
 } from './browserKinematics';
+import {
+  buildStaticCalibration,
+  buildStaticDetectResult,
+  buildStaticSyncStatus,
+  buildStaticVerifyResult,
+} from './staticCalibration';
 import {
   buildStaticHandoff,
   renderStaticCameraSvg,
@@ -42,6 +50,7 @@ export class StaticEdgeSimulator {
   private history: TelemetryPoint[] = [];
   private tick = 0; private captured = 0; private written = 0; private dropped = 0;
   private qDepth = 0; private maxQ = 0; private c1UntilTick = 0;
+  private strictCalibSync = false;
   private timer: number | null = null;
   private listeners = new Set<(pkt: TelemetryWsPacket) => void>();
 
@@ -77,6 +86,7 @@ export class StaticEdgeSimulator {
       frames_captured: this.captured,
       frames_written: this.written,
       frames_dropped: this.dropped,
+      sync_skew_ms: 0.0,
     };
   }
 
@@ -145,7 +155,7 @@ export class StaticEdgeSimulator {
       camStatus[cam.key] = this.c1UntilTick > this.tick && idx === adp.cameras.length - 1 ? 'disconnected' : 'ok';
     });
     return {
-      app_version: '0.4.0-pages',
+      app_version: '0.4.1-pages',
       state: this.state,
       output_dir: '~/robocollect_session (Browser 3D Sandbox)',
       task_prompt: this.taskPrompt,
@@ -162,6 +172,9 @@ export class StaticEdgeSimulator {
       camera_status: camStatus,
       joint_preview: Array.from({ length: adp.state_dim }, (_, i) => Number((0.4 * Math.sin(i + this.tick * 0.1)).toFixed(3))),
       scene_3d: scene3d,
+      sync_status: buildStaticSyncStatus(this.adapterId),
+      calibration: buildStaticCalibration(adp.robot_type),
+      strict_calib_sync: this.strictCalibSync,
       episodes: this.episodes,
       quarantined_runs: this.quarantined,
       incidents: this.incidents,
@@ -179,26 +192,18 @@ export class StaticEdgeSimulator {
       { check_id: 'disk_headroom', title: 'Disk Space Headroom', passed: !dl, summary: dl ? 'Insufficient free disk: 12 MB < 256 MB (C4)' : '245,120 MB free', remediation: dl ? 'Disable C4.' : '', metrics: {} },
       { check_id: 'video_encoder_ready', title: 'PyAV H.264 Video Encoder', passed: !ef, summary: ef ? 'Injected C4 encoder fault' : 'Codec libx264 yuv420p ok', remediation: ef ? 'Disable C4.' : '', metrics: {} },
       { check_id: 'frame_rate_budget', title: 'Capture Frame-Rate Budget', passed: true, summary: `Sample 11.4 ms <= 85% (${adp.fps} Hz)`, remediation: '', metrics: {} },
+      { check_id: 'time_sync_health', title: 'Multi-Stream Time Sync Health', passed: true, summary: 'Sync ready (mode=mujoco_step_lock, skew=0.00ms)', remediation: '', metrics: {} },
+      { check_id: 'spatial_calibration_ready', title: 'Spatial Calibration Ready', passed: true, summary: `Calibration valid (${adp.cameras.length} cams, mujoco_ground_truth)`, remediation: '', metrics: {} },
     ];
     const failed_ids = checks.filter((c) => !c.passed).map((c) => c.check_id);
-    this.preflight = {
-      passed: failed_ids.length === 0,
-      checked_at_iso: new Date().toISOString(),
-      config_fingerprint: `pages-${adp.robot_type}`,
-      checks,
-      failed_ids,
-    };
+    this.preflight = { passed: failed_ids.length === 0, checked_at_iso: new Date().toISOString(), config_fingerprint: `pages-${adp.robot_type}`, checks, failed_ids };
     this.state = this.preflight.passed ? 'ARMED' : 'IDLE';
     if (!this.preflight.passed) this.logIncident('preflight_blocked', `Preflight blocked: ${failed_ids.join(', ')}`);
     return { preflight: this.preflight, state: this.state };
   }
 
-  configure(patch: { adapter_id?: string; env_id?: string; task_prompt?: string }): SessionSnapshot {
-    if (patch.adapter_id) {
-      this.adapterId = patch.adapter_id;
-      this.preflight = null;
-      if (this.state === 'ARMED') this.state = 'IDLE';
-    }
+  configure(patch: { adapter_id?: string; env_id?: string; task_prompt?: string; strict_calib_sync?: boolean }): SessionSnapshot {
+    if (patch.adapter_id) { this.adapterId = patch.adapter_id; this.preflight = null; if (this.state === 'ARMED') this.state = 'IDLE'; }
     if (patch.env_id && STATIC_ROBOT_PROFILES[patch.env_id]) {
       this.arm = createBrowserArmState(patch.env_id);
       this.taskPrompt = `pick_and_place_${patch.env_id}`;
@@ -206,6 +211,7 @@ export class StaticEdgeSimulator {
       if (this.state === 'ARMED') this.state = 'IDLE';
     }
     if (patch.task_prompt) this.taskPrompt = patch.task_prompt;
+    if (patch.strict_calib_sync !== undefined) { this.strictCalibSync = patch.strict_calib_sync; this.preflight = null; if (this.state === 'ARMED') this.state = 'IDLE'; }
     return this.snapshot();
   }
 
@@ -283,14 +289,8 @@ export class StaticEdgeSimulator {
     return { ...this.chaos };
   }
 
-  handoffRoboData(): RoboDataHandoffResult {
-    return buildStaticHandoff(this.episodes);
-  }
-
-  dispose(): void {
-    if (this.timer !== null) {
-      window.clearInterval(this.timer);
-      this.timer = null;
-    }
-  }
+  handoffRoboData(): RoboDataHandoffResult { return buildStaticHandoff(this.episodes); }
+  verifySimCharuco(): VirtualCharucoResult { return buildStaticVerifyResult(this.currentAdapter().robot_type); }
+  detectLiveCharuco(): LiveCharucoDetectResult { return buildStaticDetectResult(this.currentAdapter().cameras.map((c) => c.key)); }
+  dispose(): void { if (this.timer !== null) { window.clearInterval(this.timer); this.timer = null; } }
 }

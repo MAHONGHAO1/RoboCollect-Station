@@ -22,6 +22,8 @@ describe('RoboCollect Edge Cockpit UI', () => {
     vi.spyOn(cockpitApi, 'recoverQuarantine').mockImplementation(async () => sim.recover());
     vi.spyOn(cockpitApi, 'discardLast').mockImplementation(async () => sim.discardLast());
     vi.spyOn(cockpitApi, 'handoffRoboData').mockImplementation(async () => sim.handoffRoboData());
+    vi.spyOn(cockpitApi, 'verifySimCharuco').mockImplementation(async () => sim.verifySimCharuco());
+    vi.spyOn(cockpitApi, 'detectLiveCharuco').mockImplementation(async () => sim.detectLiveCharuco());
     vi.spyOn(cockpitApi, 'subscribeTelemetry').mockImplementation((cb) => sim.subscribe(cb));
 
     render(<App />);
@@ -139,10 +141,26 @@ describe('RoboCollect Edge Cockpit UI', () => {
     fireEvent.click(screen.getByLabelText('Toggle theme'));
     expect(document.documentElement.classList.contains('light')).toBe(true);
     fireEvent.click(screen.getByLabelText('Toggle language'));
-    expect(screen.getByText('Run 6-Point Preflight')).toBeInTheDocument();
+    expect(screen.getByText('Run 8-Point Preflight')).toBeInTheDocument();
 
-    // 3D viewport & IK teleop mode switch
+    // Calibration & Time Sync modal: verify virtual ChArUco AX=XB, live detect, strict gate toggle
+    fireEvent.click(screen.getByTestId('open-calib-sync-btn'));
+    expect(screen.getByTestId('calibration-sync-modal')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('verify-sim-charuco-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('verify-sim-result')).toHaveTextContent('PASSED');
+    });
+    fireEvent.click(screen.getByTestId('detect-live-charuco-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('detect-live-result')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId('strict-calib-sync-toggle'));
+    await waitFor(() => expect(cfgSpy).toHaveBeenCalledWith({ strict_calib_sync: true }));
+    fireEvent.click(screen.getByLabelText('Close calibration modal'));
+
+    // 3D viewport, camera frustum toggle & IK teleop mode switch
     expect(screen.getByTestId('viewport-3d')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('toggle-frustums-btn'));
     fireEvent.click(screen.getByTestId('toggle-teleop-mode-btn'));
     fireEvent.keyDown(window, { key: 'e' });
     fireEvent.keyDown(window, { key: 'q' });

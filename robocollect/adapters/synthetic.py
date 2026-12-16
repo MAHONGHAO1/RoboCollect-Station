@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 
+from ..calibration import build_synthetic_calibration
 from .protocol import AdapterInfo, CameraSpec, CapturedStep, HardwareAdapter
 
 DEFAULT_JOINT_NAMES: tuple[str, ...] = (
@@ -186,3 +187,8 @@ class SyntheticRigAdapter(HardwareAdapter):
             images=images,
             camera_status={cam.key: "ok" for cam in self._cameras},
         )
+
+    def get_calibration(self) -> dict[str, Any]:
+        return build_synthetic_calibration(
+            robot_type="synthetic_bimanual_12dof", camera_specs=self._cameras
+        ).to_dict()

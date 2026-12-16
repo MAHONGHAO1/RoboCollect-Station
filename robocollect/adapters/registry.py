@@ -133,6 +133,8 @@ class AdapterRegistry:
             "webcam",
             lambda *, fps=30, width=640, height=480, options=None: WebcamAdapter(
                 device_index=int((options or {}).get("device_index", 0)),
+                camera_indices=tuple(int(i) for i in (options or {}).get("camera_indices", ()))
+                or None,
                 fps=fps,
                 width=width,
                 height=height,

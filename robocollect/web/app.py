@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from ..engine.session import EdgeSessionController
 from ..version import APP_VERSION
+from .calibration_routes import build_calibration_router
 from .routes import build_router
 
 
@@ -62,6 +63,7 @@ def create_app(
     app = FastAPI(title="RoboCollect Station", version=APP_VERSION, lifespan=lifespan)
     app.state.controller = controller
     app.include_router(build_router(controller, frontend_version_match=version_match))
+    app.include_router(build_calibration_router(controller))
 
     assets_dir = dist_dir / "assets"
     if assets_dir.is_dir():

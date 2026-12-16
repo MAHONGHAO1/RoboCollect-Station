@@ -228,6 +228,12 @@ class LeRobotV21Sink(DatasetSink):
         ]
         write_jsonl(ep_path, episodes)
         write_jsonl(dataset_root / "meta" / "episodes_stats.jsonl", stats_rows)
+        sync_path = dataset_root / "meta" / "sync_audit.jsonl"
+        if sync_path.is_file():
+            sync_rows = [
+                r for r in read_jsonl(sync_path) if int(r.get("episode_index", -1)) != ep_idx
+            ]
+            write_jsonl(sync_path, sync_rows)
         if info:
             info["total_episodes"] = len(episodes)
             info["total_frames"] = sum(int(e["length"]) for e in episodes)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-APP_VERSION = "0.4.0"
+APP_VERSION = "0.4.1"
 LEROBOT_CODEBASE_VERSION = "v2.1"
 SCHEMA_VERSION = 1
 DEFAULT_PORT = 8764

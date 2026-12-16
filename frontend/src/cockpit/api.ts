@@ -1,15 +1,18 @@
 import { StaticEdgeSimulator } from '../demo/StaticEdgeSimulator';
 import type {
   ChaosConfig,
+  LiveCharucoDetectResult,
   PreflightReport,
   RoboDataHandoffResult,
   SessionSnapshot,
   SessionState,
   TeleopCommand,
   TelemetryWsPacket,
+  VirtualCharucoResult,
 } from './types';
 
 export const IS_STATIC_DEMO = typeof __STATIC_DEMO__ !== 'undefined' && Boolean(__STATIC_DEMO__);
+export const CALIBRATION_BOARD_URL = '/api/calibration/board.png';
 
 let staticSim: StaticEdgeSimulator | null = null;
 let activeWs: WebSocket | null = null;
@@ -43,6 +46,7 @@ export const cockpitApi = {
     env_id?: string;
     fps?: number;
     task_prompt?: string;
+    strict_calib_sync?: boolean;
   }): Promise<SessionSnapshot> {
     if (IS_STATIC_DEMO) return getSim().configure(patch);
     return requestJson<SessionSnapshot>('/api/config', {
@@ -133,6 +137,16 @@ export const cockpitApi = {
   async handoffRoboData(): Promise<RoboDataHandoffResult> {
     if (IS_STATIC_DEMO) return getSim().handoffRoboData();
     return requestJson<RoboDataHandoffResult>('/api/handoff/robodata', { method: 'POST' });
+  },
+
+  async verifySimCharuco(): Promise<VirtualCharucoResult> {
+    if (IS_STATIC_DEMO) return getSim().verifySimCharuco();
+    return requestJson<VirtualCharucoResult>('/api/calibration/verify-sim', { method: 'POST' });
+  },
+
+  async detectLiveCharuco(): Promise<LiveCharucoDetectResult> {
+    if (IS_STATIC_DEMO) return getSim().detectLiveCharuco();
+    return requestJson<LiveCharucoDetectResult>('/api/calibration/detect-frame', { method: 'POST' });
   },
 
   subscribeTelemetry(onPacket: (pkt: TelemetryWsPacket) => void): () => void {

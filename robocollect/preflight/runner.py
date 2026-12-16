@@ -17,6 +17,7 @@ from .checks import (
     check_video_encoder,
     compute_config_fingerprint,
 )
+from .sync_calib_checks import check_spatial_calibration_ready, check_time_sync_health
 
 
 def run_preflight(
@@ -27,8 +28,9 @@ def run_preflight(
     min_free_mb: float = 256.0,
     inject_disk_low: bool = False,
     inject_encoder_fail: bool = False,
+    strict_calib_sync: bool = False,
 ) -> PreflightReport:
-    """Execute 6 core gates + optional adapter-specific checks and bind config fingerprint."""
+    """Execute 8 core gates + optional adapter-specific checks and bind config fingerprint."""
     info = adapter.info()
     adapter_check, sample_ms = check_adapter_connected(adapter)
     checks: list[PreflightCheck] = [
@@ -38,6 +40,8 @@ def run_preflight(
         check_disk_headroom(output_dir, min_free_mb=min_free_mb, force_fail=inject_disk_low),
         check_video_encoder(fps=info.fps, force_fail=inject_encoder_fail),
         check_frame_rate_budget(sample_ms, fps=info.fps, adapter_ok=adapter_check.passed),
+        check_time_sync_health(adapter, strict=strict_calib_sync),
+        check_spatial_calibration_ready(adapter, strict=strict_calib_sync),
     ]
     for extra_fn in adapter.extra_preflight_checks():
         extra_result = extra_fn()

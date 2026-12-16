@@ -25,6 +25,7 @@ class ConfigUpdateRequest(BaseModel):
     fps: int | None = Field(default=None, ge=5, le=60)
     task_prompt: str | None = None
     output_dir: str | None = None
+    strict_calib_sync: bool | None = None
 
 
 class StartRecordingRequest(BaseModel):
@@ -151,6 +152,7 @@ def _register_config_routes(router: APIRouter, controller: EdgeSessionController
                 fps=req.fps,
                 task_prompt=req.task_prompt,
                 output_dir=out_path,
+                strict_calib_sync=req.strict_calib_sync,
             )
         except (InvalidStateError, ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc

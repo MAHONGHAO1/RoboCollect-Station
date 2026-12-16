@@ -8,6 +8,7 @@ import type {
   PreflightReport,
   Scene3DState,
   SessionState,
+  StationCalibrationInfo,
   TeleopCommand,
   TelemetryPoint,
 } from './types';
@@ -21,6 +22,7 @@ interface CameraTelemetryStageProps {
   frames: Record<string, string>;
   jointPreview: number[];
   scene3d?: Scene3DState;
+  calibration?: StationCalibrationInfo | null;
   telemetry: TelemetryPoint;
   history: TelemetryPoint[];
   onNudgeControl: (dx: number, dy: number) => void;
@@ -28,18 +30,8 @@ interface CameraTelemetryStageProps {
 }
 
 export function CameraTelemetryStage({
-  lang,
-  state,
-  adapter,
-  preflight,
-  cameraStatus,
-  frames,
-  jointPreview,
-  scene3d,
-  telemetry,
-  history,
-  onNudgeControl,
-  onTeleopCommand,
+  lang, state, adapter, preflight, cameraStatus, frames, jointPreview,
+  scene3d, calibration, telemetry, history, onNudgeControl, onTeleopCommand,
 }: CameraTelemetryStageProps) {
   const ts = history.map((p) => p.ts_s);
   const fpsSeries = history.map((p) => p.actual_fps);
@@ -85,6 +77,7 @@ export function CameraTelemetryStage({
                 lang={lang}
                 robotProfile={robotProfile}
                 scene3d={scene3d}
+                calibration={calibration}
                 onTeleopCommand={onTeleopCommand}
               />
             </Panel>

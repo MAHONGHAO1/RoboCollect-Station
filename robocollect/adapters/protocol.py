@@ -71,6 +71,10 @@ class CapturedStep:
     images: dict[str, np.ndarray]
     camera_status: dict[str, str] = field(default_factory=dict)
     extras: dict[str, Any] = field(default_factory=dict)
+    stream_timestamps_ns: dict[str, int] = field(default_factory=dict)
+    per_stream_offset_ms: dict[str, float] = field(default_factory=dict)
+    sync_skew_ms: float = 0.0
+    sync_mode: str = "physics_lockstep"
 
 
 class HardwareAdapter(ABC):
@@ -103,3 +107,25 @@ class HardwareAdapter(ABC):
     def extra_preflight_checks(self) -> tuple[Any, ...]:
         """Return optional adapter-specific PreflightCheck callables."""
         return ()
+
+    def get_calibration(self) -> dict[str, Any]:
+        """Return station camera intrinsics/extrinsics schema v1 dict (uncalibrated by default)."""
+        info = self.info()
+        return {
+            "schema_version": 1,
+            "source": "uncalibrated",
+            "robot_type": info.robot_type,
+            "calibrated_at_iso": "",
+            "cameras": {},
+        }
+
+    def get_sync_status(self) -> dict[str, Any]:
+        """Return live synchronization telemetry descriptor for preflight & UI."""
+        mode = "physics_lockstep" if self.info().mode in ("synthetic", "physics_sim") else "polling"
+        return {
+            "sync_mode": mode,
+            "reference_clock": "perf_counter_ns",
+            "max_skew_ms": 15.0,
+            "last_skew_ms": 0.0,
+            "stale_streams": [],
+        }

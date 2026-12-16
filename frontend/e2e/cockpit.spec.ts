@@ -54,10 +54,15 @@ test('zero-mock live FastAPI cockpit end-to-end flow', async ({ page }) => {
   await page.getByTestId('discard-last-btn').click();
   await expect(page.getByTestId('episode-row-1')).toHaveCount(0, { timeout: 10_000 });
 
-  // 5) Theme + English toggle visual verification
+  // 5) Theme + English toggle + Calibration & Sync modal verification
   await page.getByLabel('Toggle theme').click();
   await page.getByLabel('Toggle language').click();
-  await expect(page.getByText('Preflight 6/6 OK')).toBeVisible();
+  await expect(page.getByText('Preflight 8/8 OK')).toBeVisible();
+  await page.getByTestId('open-calib-sync-btn').click();
+  await expect(page.getByTestId('calibration-sync-modal')).toBeVisible();
+  await page.getByTestId('verify-sim-charuco-btn').click();
+  await expect(page.getByTestId('verify-sim-result')).toContainText('PASSED', { timeout: 15_000 });
+  await page.getByLabel('Close calibration modal').click();
   if (process.env.ROBOCOLLECT_E2E_DARK_SHOT) {
     await page.waitForTimeout(300);
     await page.screenshot({ path: process.env.ROBOCOLLECT_E2E_DARK_SHOT, fullPage: false });

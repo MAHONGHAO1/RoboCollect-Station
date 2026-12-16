@@ -79,7 +79,7 @@ class MuJoCoArmAdapter(HardwareAdapter):
             return
         import mujoco
 
-        handles = build_robot_scene(self._profile)
+        handles = build_robot_scene(self._profile, width=self._width, height=self._height)
         renderer: Any = None
         try:
             renderer = mujoco.Renderer(handles.model, height=self._height, width=self._width)
@@ -118,6 +118,9 @@ class MuJoCoArmAdapter(HardwareAdapter):
 
     def set_control_input(self, command: dict[str, Any]) -> None:
         self._teleop.apply_command(command)
+
+    def get_calibration(self) -> dict[str, Any]:
+        return dict(self._handles.calibration) if self._handles else super().get_calibration()
 
     def _probe_on_gl_thread(self) -> tuple[CapturedStep, float]:
         self._open_on_gl_thread()
