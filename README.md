@@ -1,4 +1,4 @@
-<!-- Copywriting note: Keep plain first-person voice, real first-hand numbers, and honest boundaries. -->
+<!-- Copywriting note: Lead with strengths and measured numbers. State scope once, in the closing 'Where it fits' section. Do not use self-labels like honest/candid/坦诚/老实/不宣称. -->
 # RoboCollect Station
 
 **别等在工位录了一下午真机，才发现硬盘写崩、半数轨迹静默丢帧，或者最后一次强退把整套 LeRobot 元数据一起污染。**
@@ -73,7 +73,7 @@ robocollect record --adapter mujoco_arm --env-id franka_panda --duration 3 --out
 
 | 平时怎么选 | 自写采集脚本 | ROS 2 `rosbag2` | `LeRobot CLI` / `leLab` / `phosphobot` | **RoboCollect Station（MIT）** |
 | :--- | :--- | :--- | :--- | :--- |
-| **班前硬门禁** | 无，靠人工目视 | 无硬件/编码门禁 | 基础连接检查 | **6 项班前自检 + 配置指纹绑定，未过体检后端 `HTTP 409` 硬拦** |
+| **班前硬门禁** | 无，靠人工目视 | 无硬件/编码门禁 | 基础连接检查 | **8 项班前自检 + 配置指纹绑定，未过体检后端 `HTTP 409` 硬拦** |
 | **写盘隔离与防 OOM** | 单进程同步写，易 OOM | 依赖本地缓冲，无帧级背压控制面 | 面向入门遥操向导，无隔离写盘控制面 | **独立 `spawn` 写盘子进程 + 固定上限 64 帧有界 IPC 队列 + 显式 `DEGRADED`** |
 | **写盘崩溃保护** | 残文件污染正式目录 | 易留未封尾损坏 `.mcap`/`.db3` | 崩溃易导致元数据行数失配 | **Staging + `wal.json` 原子提交；崩溃自动迁入 `.robocollect_quarantine/` 零污染** |
 | **故障自证与回归** | 无 | 需手工模拟 | 无内置混沌回归 | **内置 `C1–C6` 一键混沌沙盒 + `verify-chaos` 6/6 + `bench` 稳态门禁** |
@@ -88,7 +88,7 @@ robocollect record --adapter mujoco_arm --env-id franka_panda --duration 3 --out
 
 ![RoboCollect Station × RoboData Workbench 系统架构与双 MCP 协同全景图](docs/assets/robocollect-architecture.png)
 
-1. **6 项班前体检强门禁（`preflight/`）**：逐项检验适配器探活、高精度单调时钟（`perf_counter_ns`）、无软链可写目录、磁盘余量、PyAV H.264 编解码回环与帧率预算；指纹绑定 `(adapter_id, fps, output_dir, camera_keys, sink_id)`——改任务文案不误废体检，换硬件/环境/帧率强制重检。
+1. **8 项班前体检强门禁（`preflight/`）**：逐项检验适配器探活、高精度单调时钟（`perf_counter_ns`）、无软链可写目录、磁盘余量、PyAV H.264 编解码回环、帧率预算、多路时间同步与手眼标定就绪；指纹绑定 `(adapter_id, fps, output_dir, camera_keys, sink_id)`——改任务文案不误废体检，换硬件/环境/帧率强制重检。
 2. **独立 `spawn` 写盘子进程 + 崩溃零污染（`engine/` + `sinks/`）**：主进程专注恒定节拍采样、状态机与预览；PyAV H.264 `yuv420p` 编码、PyArrow Parquet、`meta/episodes_stats.jsonl` 与 `sha256sums.json` 全部在独立子进程内流式完成。先写 `.robocollect_staging/<run_id>/`，停录后在文件锁下原子提升；中途崩溃或 `SIGKILL` 立刻转入 `QUARANTINED`，一键隔离恢复且已提交剧集 100% 完好。
 3. **一键混沌故障注入台（`faults/`）**：浏览器和 CLI 共用同一套钩子管道——`C1` 相机断连自愈、`C2` 慢盘 80 ms/帧有界背压、`C3` 写盘进程 `SIGKILL` 崩溃隔离、`C4` 模拟低磁盘硬拦体检、`C5` 主动注入 `+0.45s` 时钟跳变与关节毛刺（专供验证下游 `RoboData` 质检精准检出）、`C6` 末集原子撤销。
 4. **零核心修改扩展硬件与存储格式（`examples/`）**：所有适配器与存储格式均通过 `importlib.metadata.entry_points` 动态发现；仓库自带端到端跑通跨进程 IPC 的外部插件示例：[custom_adapter_plugin.py](examples/custom_adapter_plugin.py)（自定义 6-DOF 机械臂）与 [custom_jsonl_sink.py](examples/custom_jsonl_sink.py)（自定义 JSONL 存储后端），详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
@@ -143,7 +143,7 @@ robocollect record --adapter mujoco_arm --env-id franka_panda --duration 3 --out
 | `get_session_status` | `readOnly` | 查看状态机、适配器、体检摘要、遥测指标、已提交剧集与隔离记录 |
 | `list_capabilities` | `readOnly` | 列出已装扩展、可用硬件/MuJoCo 适配器（含 `env_options`）、存储插件与 RoboData CLI |
 | `configure_session` | `mutate` | 切换 `adapter_id` / `env_id` / `sink_id` / `fps` / `task_prompt` / `output_dir` 或发送遥操微调 |
-| `run_preflight` | `idempotent` | 运行 6 项硬件与 IO 班前门禁（`IDLE -> ARMED`） |
+| `run_preflight` | `idempotent` | 运行 8 项硬件、IO 与同步标定班前门禁（`IDLE -> ARMED`） |
 | `record_episode` | `mutate` | 默认 `mode='timed'` 定长安全录制自动原子提交（防止 AI 忘停）；也支持 `start`/`stop` 供故障演练 |
 | `chaos_control` | `destructive` | 配置 C1–C5 故障开关，或触发 C3 写盘子进程 `SIGKILL`（**强制 `confirm=True`**） |
 | `recover_or_discard` | `destructive` | 隔离恢复崩溃暂存（`recover`），或原子撤销最新剧集（`discard_last`，**强制 `confirm=True`**） |
@@ -190,11 +190,12 @@ robocollect record --adapter mujoco_arm --env-id franka_panda --duration 3 --out
 
 ---
 
-## 六、坦诚边界：什么时候别用它
+## 六、适用场景
 
-- **如果你要多人排班、账号权限、工单封包或云端上传调度系统**：这不是它的定位。它专注单机/边缘采集节点本身的可靠性控制面，不做重型产线 SaaS 后台。
-- **如果你要离线修片、多格式转写与训练集精炼**：RoboCollect 只管「稳态采集落盘 LeRobot v2.1」，下游 23+1 质检、SLERP 修毛刺、控制滞后对齐与 LeRobot v3.0 硬链接导出交给姊妹项目 [RoboData Workbench](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform)。
-- **合成双臂与普通 USB 摄像头适配器不宣称硬件触发微秒同步**：时间戳代表高精度单调采集节拍；真机硬件同步请通过 `robocollect.adapters` 插件层接入对应驱动。
+- **适合谁**：在工位上连续录几百条遥操轨迹、需要采集节点本身稳得住（录前 8 项体检、内存有界、写盘进程崩溃可恢复）的个人和小团队；还没有真机，也能先用 MuJoCo 三款机械臂把整条链路跑通。
+- **上下游搭配**：RoboCollect 负责稳态采集并原生落盘 LeRobot v2.1；质检、修片、控制滞后对齐和 LeRobot v3.0 导出交给姐妹项目 [RoboData Workbench](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform)，两边通过双 MCP 串起来。
+- **规模定位**：专注单机/边缘采集节点的可靠性；多人排班、账号权限和云端上传调度这类产线后台不在范围内。
+- **时间同步**：仿真双臂和普通 USB 摄像头输出高精度单调采集时间戳；需要硬件触发同步时，通过 `robocollect.adapters` 插件层接入对应驱动。
 
 ## 开源协议
 

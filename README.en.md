@@ -1,4 +1,4 @@
-<!-- Copywriting note: Keep plain first-person voice, real first-hand numbers, and honest boundaries. -->
+<!-- Copywriting note: Lead with strengths and measured numbers. State scope once, in the closing 'Where it fits' section. Do not use self-labels like honest/candid/坦诚/老实/不宣称. -->
 # RoboCollect Station
 
 **Don't spend an afternoon teleoperating a robot only to discover a slow disk blew up memory, cameras silently dropped frames, or a late crash corrupted the whole LeRobot dataset.**
@@ -62,7 +62,7 @@ robocollect record --adapter mujoco_arm --env-id franka_panda --duration 3 --out
 
 | Dimension | Ad-Hoc Python Scripts | ROS 2 `rosbag2` | `LeRobot CLI` / `leLab` / `phosphobot` | **RoboCollect Station (MIT)** |
 | :--- | :--- | :--- | :--- | :--- |
-| **Hardware Preflight Gate** | Manual eyeballing | None | Basic connection check | **6-point preflight bound to config fingerprint; backend enforces `HTTP 409`** |
+| **Hardware Preflight Gate** | Manual eyeballing | None | Basic connection check | **8-point preflight bound to config fingerprint; backend enforces `HTTP 409`** |
 | **Writer Isolation & OOM Guard** | Same process; OOMs on slow disk | Local buffer without explicit edge FSM | Focused on teleop onboarding | **Spawn-isolated writer subprocess + bounded 64-frame queue + explicit `DEGRADED`** |
 | **Crash Recovery** | Corrupts committed dataset dir | Unfinalized `.mcap`/`.db3` risk | Metadata / video count drift | **Staging + `wal.json` atomic commit; crashes move to `.robocollect_quarantine/`** |
 | **Fault Self-Verification** | None | Manual fault setup | No built-in chaos suite | **One-click `C1–C6` chaos sandbox + `verify-chaos` 6/6 + `bench` gate** |
@@ -75,7 +75,7 @@ robocollect record --adapter mujoco_arm --env-id franka_panda --duration 3 --out
 
 ![RoboCollect Station × RoboData Workbench Architecture & Dual-MCP Pipeline](docs/assets/robocollect-architecture.png)
 
-1. **Preflight Gate (`preflight/`)**: verifies adapter probe, sub-microsecond monotonic clock (`perf_counter_ns`), symlink-free writable directory, disk headroom, PyAV H.264 round-trip encoding, and capture latency budget. Changing `task_prompt` preserves arming; changing hardware, MuJoCo env, FPS, or sink invalidates preflight automatically.
+1. **Preflight Gate (`preflight/`)**: verifies adapter probe, sub-microsecond monotonic clock (`perf_counter_ns`), symlink-free writable directory, disk headroom, PyAV H.264 round-trip encoding, capture latency budget, multi-stream time sync, and spatial calibration readiness. Changing `task_prompt` preserves arming; changing hardware, MuJoCo env, FPS, or sink invalidates preflight automatically.
 2. **Process-Isolated Atomic Writer (`engine/` + `sinks/`)**: main process handles constant-rate capture, explicit 7-state FSM, and telemetry; streaming PyAV H.264 `yuv420p` encoding, PyArrow Parquet, `meta/episodes_stats.jsonl`, and `sha256sums.json` run in a `spawn` child process writing exclusively to `.robocollect_staging/<run_id>/` before file-locked atomic commit.
 3. **One-Click Chaos Sandbox (`faults/`)**: shared between UI and CI—`C1` camera dropout recovery, `C2` 80 ms/frame slow-disk bounded backpressure, `C3` hard `SIGKILL` on writer subprocess → `QUARANTINED`, `C4` preflight disk/encoder block, `C5` intentional `+0.45s` timestamp jump + joint spike for live RoboData QC verification, `C6` atomic discard-last rollback.
 4. **Zero-Core-Edit Extensions (`examples/`)**: adapters and sinks register via `importlib.metadata.entry_points`; tested end-to-end across Windows `spawn` IPC in [custom_adapter_plugin.py](examples/custom_adapter_plugin.py) and [custom_jsonl_sink.py](examples/custom_jsonl_sink.py).
@@ -154,11 +154,12 @@ All tools carry MCP `ToolAnnotations` (`readOnlyHint` / `destructiveHint`), and 
 
 ---
 
-## 6. Explicit Non-Goals (When Not to Use It)
+## 6. Where it fits
 
-- **Fleet SaaS / multi-tenant ops**: no login, operator whitelists, shift scheduling, or cloud upload orchestrators.
-- **Offline curation & format conversion**: handled by sister project [RoboData Workbench](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform) without modifying raw datasets in place.
-- **Hardware trigger sync on synthetic/webcam rigs**: timestamps represent monotonic capture pacing; connect hardware-triggered drivers through `robocollect.adapters`.
+- **Who it's for:** individuals and small teams recording hundreds of teleop episodes per shift who need the capture node itself to hold up—8-point preflight, bounded memory, crash-recoverable writers. No robot yet? Validate the full chain on three MuJoCo arms first.
+- **Pairs with RoboData:** RoboCollect handles steady capture with native LeRobot v2.1 output; curation, repair, lag alignment, and LeRobot v3.0 export go to sister project [RoboData Workbench](https://github.com/MAHONGHAO1/Embodied-AI-Data-Processing-Platform), chained through dual MCP.
+- **Scope:** focused on single-machine / edge capture reliability; fleet scheduling, accounts, and cloud upload orchestration are out of scope.
+- **Timing:** synthetic rigs and USB webcams produce high-resolution monotonic capture timestamps; for hardware-triggered sync, plug the driver in through `robocollect.adapters`.
 
 ## License
 
