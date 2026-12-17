@@ -20,7 +20,6 @@ from .pacer import run_capture_loop
 from .paths import SessionPaths
 from .preview import encode_preview_jpegs
 from .recovery import list_pending_staging, recover_orphan_staging
-from .sidecars import persist_episode_sidecars
 from .snapshot import build_session_snapshot
 from .state_machine import InvalidStateError, SessionState, SessionStateMachine
 from .stop_flow import settle_stop_result
@@ -68,11 +67,18 @@ class EdgeSessionController:
         self._recover_on_startup()
 
     def _recover_on_startup(self) -> None:
-        if list_pending_staging(self._cfg.paths.root):
+        pending = list_pending_staging(self._cfg.paths.root)
+        if pending:
             self._sm.transition(SessionState.RECOVERING, reason="startup_orphan_detected")
-            rec = recover_orphan_staging(self._cfg.paths.root, reason="startup_recovery")
-            self._log_incident("recovery", f"Quarantined {rec['recovered_count']} orphan run(s)")
+        rec = recover_orphan_staging(
+            self._cfg.paths.root, reason="startup_recovery", sink=self._sink
+        )
+        if pending:
+            self._log_incident("recovery", f"Recovered {rec['recovered_count']} orphan run(s)")
             self._sm.transition(SessionState.IDLE, reason="startup_recovery_complete")
+        if rec["orphan_sweep"]:
+            swept = len(rec["orphan_sweep"]["files"])
+            self._log_incident("orphan_sweep", f"Quarantined {swept} unreferenced file(s)")
 
     def _log_incident(self, kind: str, message: str) -> None:
         self._incidents.append(
@@ -220,21 +226,15 @@ class EdgeSessionController:
             if self._sm.state not in (SessionState.RECORDING, SessionState.DEGRADED):
                 raise InvalidStateError(f"Not recording (state={self._sm.state.value})")
             self._sm.transition(SessionState.FINALIZING, reason="stop_requested")
+            ep_i = int(self._active_episode_index or 0)
+            audit = self._sync_audit.summary(episode_index=ep_i)
+            sidecars = {"calibration": self._adapter.get_calibration(), "sync_audit": audit}
         assert writer is not None
-        result = writer.finish(timeout_s=30.0)
+        result = writer.finish(timeout_s=30.0, sidecars=sidecars)
         with self._lock:
             self._writer = self._active_run_id = self._active_episode_index = None
             if result.get("ok"):
-                receipt = result.get("receipt") or {}
-                self._last_receipt = receipt
-                ep_i = int(receipt.get("episode_index", 0))
-                audit = self._sync_audit.summary(episode_index=ep_i)
-                audit["filled_frames"] = list(receipt.get("filled_frames", []))
-                audit["dropped_frames"] = int(receipt.get("dropped_frames", 0))
-                persist_episode_sidecars(
-                    self._cfg.paths.root, episode_index=ep_i,
-                    calibration=self._adapter.get_calibration(), sync_audit=audit,
-                )
+                self._last_receipt = result.get("receipt") or {}
             return settle_stop_result(
                 result, sm=self._sm, dataset_root=self._cfg.paths.root, run_id=run_id,
                 log_incident=self._log_incident,
@@ -246,7 +246,9 @@ class EdgeSessionController:
             self._kill_active_writer()
             if self._sm.state in (SessionState.QUARANTINED, SessionState.IDLE):
                 self._sm.transition(SessionState.RECOVERING, reason="recovery_requested")
-            rec = recover_orphan_staging(self._cfg.paths.root, reason="explicit_recovery")
+            rec = recover_orphan_staging(
+                self._cfg.paths.root, reason="explicit_recovery", sink=self._sink
+            )
             self._chaos.c3_kill_writer_after_frames = 0
             if self._sm.state == SessionState.RECOVERING:
                 self._sm.transition(SessionState.IDLE, reason="recovery_complete")

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import importlib
-import json
 import os
 import queue
 import time
@@ -15,17 +14,11 @@ from typing import Any, cast
 
 import psutil
 
+from ..sinks.commit_plan import run_commit, write_wal
 from ..sinks.protocol import DatasetSink, SinkJobConfig, StagedEpisodeWriter
 from ..sinks.registry import create_sink
 from .drop_policy import REJECT_REASON, DropDecision, DropPolicy, GapFiller
 from .file_lock import dataset_lock
-
-
-def _write_wal(staging_dir: Path, payload: dict[str, Any]) -> None:
-    wal_path = staging_dir / "wal.json"
-    tmp = staging_dir / "wal.json.tmp"
-    tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, wal_path)
 
 
 def _emit_heartbeat(status_queue: Any, proc: psutil.Process, frames_written: int) -> None:
@@ -92,7 +85,7 @@ def _rejected_payload(
     staged: StagedEpisodeWriter, job: SinkJobConfig, decision: DropDecision, rows: int
 ) -> dict[str, Any]:
     staged.close()
-    _write_wal(
+    write_wal(
         Path(job.staging_dir),
         {
             "run_id": job.run_id,
@@ -117,6 +110,28 @@ def _rejected_payload(
     }
 
 
+def _episode_sidecars(sidecars: dict[str, Any], decision: DropDecision) -> dict[str, Any]:
+    """Parent-supplied sidecars, with the drop-policy summary folded into the sync_audit row."""
+    out = dict(sidecars)
+    audit = out.get("sync_audit")
+    if isinstance(audit, dict):
+        out["sync_audit"] = {**audit, **decision.summary()}
+    return out
+
+
+def _commit(
+    sink: DatasetSink, job: SinkJobConfig, payload: dict[str, Any], wal_base: dict[str, Any]
+) -> dict[str, Any]:
+    """Run the crash-safe WAL commit when the sink can plan it, else its legacy commit."""
+    staging_dir = Path(job.staging_dir)
+    dataset_root = Path(job.dataset_root)
+    with dataset_lock(dataset_root):
+        plan = sink.plan_commit(dataset_root, staging_dir, job, payload)
+        if plan is None:
+            return sink.commit_staged(dataset_root, staging_dir, job, payload)
+        return run_commit(dataset_root, staging_dir, plan, wal_base=wal_base, crash_hooks=True)
+
+
 def _finalize_and_commit(
     sink: DatasetSink,
     staged: StagedEpisodeWriter,
@@ -125,8 +140,6 @@ def _finalize_and_commit(
     drained: _DrainResult,
     proc: psutil.Process,
 ) -> dict[str, Any]:
-    staging_dir = Path(job.staging_dir)
-    dataset_root = Path(job.dataset_root)
     decision = filler.on_eof(drained.captured)
     frames_written = filler.rows
     if decision.rejected:
@@ -134,19 +147,18 @@ def _finalize_and_commit(
     if frames_written == 0:
         staged.close()
         return {"type": "done", "ok": False, "error": "Zero frames recorded", "frames_written": 0}
-    _write_wal(
-        staging_dir,
-        {
-            "run_id": job.run_id,
-            "episode_index": job.allocation.episode_index,
-            "pid": os.getpid(),
-            "status": "finalizing",
-            "frames_written": frames_written,
-        },
+    wal_base = {
+        "run_id": job.run_id,
+        "episode_index": job.allocation.episode_index,
+        "pid": os.getpid(),
+    }
+    write_wal(
+        Path(job.staging_dir),
+        {**wal_base, "status": "finalizing", "frames_written": frames_written},
     )
     payload = staged.finalize_staging()
-    with dataset_lock(dataset_root):
-        receipt = sink.commit_staged(dataset_root, staging_dir, job, payload)
+    payload["sidecars"] = _episode_sidecars(drained.sidecars, decision)
+    receipt = _commit(sink, job, payload, wal_base)
     return {
         "type": "done",
         "ok": True,
@@ -180,7 +192,7 @@ def writer_process_main(
     staging_dir.mkdir(parents=True, exist_ok=True)
     proc = psutil.Process(os.getpid())
     proc.cpu_percent(interval=None)
-    _write_wal(
+    write_wal(
         staging_dir,
         {
             "run_id": job.run_id,

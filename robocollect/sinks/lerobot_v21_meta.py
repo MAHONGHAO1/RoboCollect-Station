@@ -1,10 +1,8 @@
-"""LeRobot v2.1 metadata schema, JSONL atomic I/O, episode stats, and SHA-256 manifest helpers."""
+"""LeRobot v2.1 metadata schema, layout paths, JSONL reading, and episode stats helpers."""
 
 from __future__ import annotations
 
-import hashlib
 import json
-import os
 from pathlib import Path
 from typing import Any
 
@@ -20,12 +18,33 @@ VIDEO_PATH_TEMPLATE = (
 )
 
 
-def atomic_write_text(path: Path, text: str) -> None:
-    """Write UTF-8 text atomically via sibling temp file + os.replace."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    tmp.write_text(text, encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
+def episode_parquet_rel(ep_idx: int) -> str:
+    return DATA_PATH_TEMPLATE.format(episode_chunk=ep_idx // CHUNKS_SIZE, episode_index=ep_idx)
+
+
+def episode_video_rel(cam: str, ep_idx: int) -> str:
+    return VIDEO_PATH_TEMPLATE.format(
+        episode_chunk=ep_idx // CHUNKS_SIZE, video_key=cam, episode_index=ep_idx
+    )
+
+
+def declared_cameras(info: dict[str, Any]) -> list[str]:
+    features = info.get("features") or {}
+    return [
+        key
+        for key, spec in features.items()
+        if isinstance(spec, dict) and spec.get("dtype") == "video"
+    ]
+
+
+def read_info(dataset_root: Path) -> dict[str, Any]:
+    """Read meta/info.json; missing or unreadable yields an empty dict."""
+    info_path = dataset_root / "meta" / "info.json"
+    try:
+        data = json.loads(info_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -37,20 +56,6 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
         for line in path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-
-
-def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
-    """Atomically write newline-delimited JSON objects."""
-    lines = [json.dumps(row, ensure_ascii=False) for row in rows]
-    atomic_write_text(path, ("\n".join(lines) + "\n") if lines else "")
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(65536), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _vector_stats(arr: np.ndarray) -> dict[str, Any]:
@@ -165,21 +170,3 @@ def ensure_task_index(dataset_root: Path, task_prompt: str) -> tuple[int, list[d
     new_idx = len(tasks)
     tasks.append({"task_index": new_idx, "task": cleaned})
     return new_idx, tasks
-
-
-def rebuild_sha256_manifest(dataset_root: Path) -> dict[str, str]:
-    """Recompute SHA-256 checksums for all committed LeRobot metadata, Parquet, and MP4 files."""
-    manifest: dict[str, str] = {}
-    for folder in ("meta", "data", "videos"):
-        base = dataset_root / folder
-        if not base.is_dir():
-            continue
-        for file_path in sorted(base.rglob("*")):
-            if file_path.is_file() and not file_path.name.endswith(".tmp"):
-                rel = file_path.relative_to(dataset_root).as_posix()
-                manifest[rel] = _sha256_file(file_path)
-    atomic_write_text(
-        dataset_root / "sha256sums.json",
-        json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
-    )
-    return manifest

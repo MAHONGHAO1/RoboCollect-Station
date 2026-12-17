@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 
 from ..adapters.protocol import AdapterInfo
+from .commit_plan import CommitPlan
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,30 @@ class DatasetSink(ABC):
         payload: dict[str, Any],
     ) -> dict[str, Any]:
         """Atomically promote staged files into committed dataset_root (caller holds lock)."""
+
+    def plan_commit(
+        self,
+        dataset_root: Path,
+        staging_dir: Path,
+        job: SinkJobConfig,
+        payload: dict[str, Any],
+    ) -> CommitPlan | None:
+        """Describe the commit (moves + new meta contents) for the crash-safe WAL protocol.
+
+        ``payload`` may carry ``"sidecars"`` (calibration / sync_audit row) to commit atomically
+        with the episode. Returning None (the default) makes the writer fall back to
+        ``commit_staged`` without roll-forward guarantees.
+        """
+        _ = (dataset_root, staging_dir, job, payload)
+        return None
+
+    def quarantine_unreferenced(self, dataset_root: Path, dest_dir: Path) -> list[str]:
+        """Start-up consistency sweep: move unreferenced files under dest_dir (caller holds lock).
+
+        Returns the dataset-relative paths moved. Default: nothing to sweep.
+        """
+        _ = (dataset_root, dest_dir)
+        return []
 
     @abstractmethod
     def discard_last(self, dataset_root: Path) -> dict[str, Any]:

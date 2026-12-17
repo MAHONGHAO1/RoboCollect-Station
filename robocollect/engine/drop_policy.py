@@ -120,9 +120,9 @@ class GapFiller:
         last_idx = last.step_idx if last is not None else -1
         total = max(int(captured) if captured is not None else 0, last_idx + 1)
         trailing = total - (last_idx + 1)
-        if trailing > 0 and last is not None:
+        if trailing > 0:
             self._note_gap(trailing)
-            if self.writing:
+            if last is not None and self.writing:
                 self._fill_range(last_idx + 1, total, last, last)
         dropped = total - self.received
         ratio = dropped / float(total) if total > 0 else 0.0

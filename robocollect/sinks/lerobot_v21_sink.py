@@ -1,9 +1,9 @@
-"""Native LeRobot v2.1 DatasetSink with streaming PyAV encoding and atomic staging commit."""
+"""Native LeRobot v2.1 DatasetSink with streaming PyAV encoding and crash-safe staged commit."""
 
 from __future__ import annotations
 
-import json
-import shutil
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -11,18 +11,18 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from .commit_plan import STAGING_DIR_NAME, CommitPlan, run_commit
+from .lerobot_v21_commit import plan_discard_last, plan_episode_commit
 from .lerobot_v21_meta import (
-    CHUNKS_SIZE,
-    DATA_PATH_TEMPLATE,
-    VIDEO_PATH_TEMPLATE,
-    atomic_write_text,
-    build_info_json,
     compute_episode_stats,
+    declared_cameras,
     ensure_task_index,
+    episode_parquet_rel,
+    episode_video_rel,
+    read_info,
     read_jsonl,
-    rebuild_sha256_manifest,
-    write_jsonl,
 )
+from .lerobot_v21_sweep import sweep_unreferenced
 from .protocol import DatasetSink, EpisodeAllocation, SinkJobConfig, StagedEpisodeWriter
 from .video_encoder import CameraEncoder, RunningImageStats
 
@@ -103,25 +103,6 @@ class _LeRobotV21StagedWriter(StagedEpisodeWriter):
             encoder.close()
 
 
-def _declared_cameras(info: dict[str, Any]) -> list[str]:
-    features = info.get("features") or {}
-    return [
-        key
-        for key, spec in features.items()
-        if isinstance(spec, dict) and spec.get("dtype") == "video"
-    ]
-
-
-def _episode_parquet_rel(ep_idx: int) -> str:
-    return DATA_PATH_TEMPLATE.format(episode_chunk=ep_idx // CHUNKS_SIZE, episode_index=ep_idx)
-
-
-def _episode_video_rel(cam: str, ep_idx: int) -> str:
-    return VIDEO_PATH_TEMPLATE.format(
-        episode_chunk=ep_idx // CHUNKS_SIZE, video_key=cam, episode_index=ep_idx
-    )
-
-
 class LeRobotV21Sink(DatasetSink):
     """Builtin LeRobot v2.1 storage sink compatible with RoboData Workbench."""
 
@@ -146,6 +127,15 @@ class LeRobotV21Sink(DatasetSink):
     def open_staging(self, job: SinkJobConfig) -> StagedEpisodeWriter:
         return _LeRobotV21StagedWriter(job)
 
+    def plan_commit(
+        self,
+        dataset_root: Path,
+        staging_dir: Path,
+        job: SinkJobConfig,
+        payload: dict[str, Any],
+    ) -> CommitPlan | None:
+        return plan_episode_commit(dataset_root, staging_dir, job, payload)
+
     def commit_staged(
         self,
         dataset_root: Path,
@@ -153,108 +143,33 @@ class LeRobotV21Sink(DatasetSink):
         job: SinkJobConfig,
         payload: dict[str, Any],
     ) -> dict[str, Any]:
-        ep_idx = job.allocation.episode_index
-        data_rel = _episode_parquet_rel(ep_idx)
-        target_pq = dataset_root / data_rel
-        target_pq.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(staging_dir / "episode.parquet"), str(target_pq))
-
-        moved_videos: dict[str, str] = {}
-        for cam in job.adapter_info.cameras:
-            vid_rel = _episode_video_rel(cam.key, ep_idx)
-            target_vid = dataset_root / vid_rel
-            target_vid.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(staging_dir / f"{cam.key}.mp4"), str(target_vid))
-            moved_videos[cam.key] = vid_rel
-
-        task = job.task_prompt.strip() or "default_task"
-        _, tasks = ensure_task_index(dataset_root, task)
-        episodes = read_jsonl(dataset_root / "meta" / "episodes.jsonl")
-        ep_stats = read_jsonl(dataset_root / "meta" / "episodes_stats.jsonl")
-        frame_count = int(payload["frame_count"])
-        episodes.append({"episode_index": ep_idx, "tasks": [task], "length": frame_count})
-        ep_stats.append(payload["episode_stats"])
-
-        total_frames = sum(int(item["length"]) for item in episodes)
-        info = build_info_json(
-            adapter_info=job.adapter_info,
-            total_episodes=len(episodes),
-            total_frames=total_frames,
-            total_tasks=len(tasks),
-            video_codec=str(payload.get("video_codec", "h264")),
-        )
-        write_jsonl(dataset_root / "meta" / "tasks.jsonl", tasks)
-        write_jsonl(dataset_root / "meta" / "episodes.jsonl", episodes)
-        write_jsonl(dataset_root / "meta" / "episodes_stats.jsonl", ep_stats)
-        atomic_write_text(
-            dataset_root / "meta" / "info.json",
-            json.dumps(info, indent=2, ensure_ascii=False) + "\n",
-        )
-        manifest = rebuild_sha256_manifest(dataset_root)
-        shutil.rmtree(staging_dir, ignore_errors=True)
-        return {
-            "episode_index": ep_idx,
-            "length": frame_count,
-            "task": task,
-            "data_path": data_rel,
-            "video_paths": moved_videos,
-            "total_episodes": len(episodes),
-            "total_frames": total_frames,
-            "manifest_files": len(manifest),
-        }
+        plan = plan_episode_commit(dataset_root, staging_dir, job, payload)
+        return run_commit(dataset_root, staging_dir, plan, wal_base={"run_id": job.run_id})
 
     def discard_last(self, dataset_root: Path) -> dict[str, Any]:
-        ep_path = dataset_root / "meta" / "episodes.jsonl"
-        episodes = read_jsonl(ep_path)
-        if not episodes:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+        run_id = f"discard_{stamp}_{uuid.uuid4().hex[:6]}"
+        staging_dir = dataset_root / STAGING_DIR_NAME / run_id
+        plan = plan_discard_last(dataset_root, staging_dir)
+        if plan is None:
             return {"discarded": False, "reason": "No committed episodes to discard"}
-        ep_idx = int(episodes.pop()["episode_index"])
-        info_path = dataset_root / "meta" / "info.json"
-        info = json.loads(info_path.read_text(encoding="utf-8")) if info_path.is_file() else {}
-        cameras = _declared_cameras(info)
+        staging_dir.mkdir(parents=True, exist_ok=True)
+        return run_commit(dataset_root, staging_dir, plan, wal_base={"run_id": run_id})
 
-        pq_file = dataset_root / _episode_parquet_rel(ep_idx)
-        if pq_file.is_file():
-            pq_file.unlink()
-        for cam in cameras:
-            vp = dataset_root / _episode_video_rel(cam, ep_idx)
-            if vp.is_file():
-                vp.unlink()
-
-        stats_rows = [
-            r
-            for r in read_jsonl(dataset_root / "meta" / "episodes_stats.jsonl")
-            if int(r.get("episode_index", -1)) != ep_idx
-        ]
-        write_jsonl(ep_path, episodes)
-        write_jsonl(dataset_root / "meta" / "episodes_stats.jsonl", stats_rows)
-        sync_path = dataset_root / "meta" / "sync_audit.jsonl"
-        if sync_path.is_file():
-            sync_rows = [
-                r for r in read_jsonl(sync_path) if int(r.get("episode_index", -1)) != ep_idx
-            ]
-            write_jsonl(sync_path, sync_rows)
-        if info:
-            info["total_episodes"] = len(episodes)
-            info["total_frames"] = sum(int(e["length"]) for e in episodes)
-            info["total_videos"] = len(episodes) * len(cameras)
-            info["splits"] = {"train": f"0:{len(episodes)}"}
-            atomic_write_text(info_path, json.dumps(info, indent=2, ensure_ascii=False) + "\n")
-        rebuild_sha256_manifest(dataset_root)
-        return {"discarded": True, "episode_index": ep_idx, "remaining_episodes": len(episodes)}
+    def quarantine_unreferenced(self, dataset_root: Path, dest_dir: Path) -> list[str]:
+        return sweep_unreferenced(dataset_root, dest_dir)
 
     def list_episodes(self, dataset_root: Path) -> list[dict[str, Any]]:
         episodes = read_jsonl(dataset_root / "meta" / "episodes.jsonl")
-        info_path = dataset_root / "meta" / "info.json"
-        info = json.loads(info_path.read_text(encoding="utf-8")) if info_path.is_file() else {}
-        cameras = _declared_cameras(info)
+        info = read_info(dataset_root)
+        cameras = declared_cameras(info)
         rows: list[dict[str, Any]] = []
         for item in episodes:
             ep_idx = int(item["episode_index"])
-            pq_p = dataset_root / _episode_parquet_rel(ep_idx)
+            pq_p = dataset_root / episode_parquet_rel(ep_idx)
             size_b = pq_p.stat().st_size if pq_p.is_file() else 0
             for cam in cameras:
-                vp = dataset_root / _episode_video_rel(cam, ep_idx)
+                vp = dataset_root / episode_video_rel(cam, ep_idx)
                 if vp.is_file():
                     size_b += vp.stat().st_size
             rows.append(

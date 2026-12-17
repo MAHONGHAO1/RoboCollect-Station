@@ -1,4 +1,4 @@
-"""Crash recovery & orphan staging quarantine using single-source SessionPaths."""
+"""Crash recovery: WAL roll-forward, staging quarantine and start-up orphan sweep."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ..sinks.commit_plan import recover_committing_run
+from ..sinks.protocol import DatasetSink
 from .file_lock import dataset_lock
 from .paths import SessionPaths
 
@@ -82,18 +84,58 @@ def quarantine_staging_run(dataset_root: Path, run_id: str, *, reason: str) -> d
         return _quarantine_run(paths, staging_run, reason)
 
 
+def _try_roll_forward(root: Path, staging_run: Path) -> str | None:
+    """Finish a commit whose WAL reached ``committing``; None means quarantine the run."""
+    wal = _read_wal_safe(staging_run)
+    try:
+        return recover_committing_run(root, staging_run, wal)
+    except (KeyError, TypeError, ValueError, OSError):
+        return None
+
+
+def _sweep_orphans(paths: SessionPaths, sink: DatasetSink) -> dict[str, Any]:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%f")
+    dest = paths.quarantine_root / f"orphans_{stamp}"
+    moved = sink.quarantine_unreferenced(paths.root, dest)
+    if not moved:
+        return {}
+    report = {
+        "kind": "orphan_sweep",
+        "reason": "unreferenced_by_episodes_jsonl",
+        "swept_at_iso": datetime.now(timezone.utc).isoformat(),
+        "files": moved,
+    }
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / "orphan_report.json").write_text(
+        json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    return report
+
+
 def recover_orphan_staging(
-    dataset_root: Path, *, reason: str = "crash_recovery"
+    dataset_root: Path, *, reason: str = "crash_recovery", sink: DatasetSink | None = None
 ) -> dict[str, Any]:
-    """Move uncommitted staging runs into quarantine with structured audit reports."""
+    """Roll forward committing runs, quarantine the rest, then sweep unreferenced files."""
     paths = SessionPaths.from_raw(dataset_root)
     recovered: list[dict[str, Any]] = []
+    rolled: list[dict[str, Any]] = []
 
     with dataset_lock(paths.root):
-        if not paths.staging_root.is_dir():
-            return {"recovered_count": 0, "runs": [], "dataset_clean": True}
-        for staging_run in sorted(paths.staging_root.iterdir()):
-            if staging_run.is_dir():
+        runs = sorted(paths.staging_root.iterdir()) if paths.staging_root.is_dir() else []
+        for staging_run in runs:
+            if not staging_run.is_dir():
+                continue
+            outcome = _try_roll_forward(paths.root, staging_run)
+            if outcome is not None:
+                rolled.append({"run_id": staging_run.name, "outcome": outcome})
+            else:
                 recovered.append(_quarantine_run(paths, staging_run, reason))
+        orphans = _sweep_orphans(paths, sink) if sink is not None else {}
 
-    return {"recovered_count": len(recovered), "runs": recovered, "dataset_clean": True}
+    return {
+        "recovered_count": len(recovered) + len(rolled),
+        "runs": recovered,
+        "rolled_forward": rolled,
+        "orphan_sweep": orphans,
+        "dataset_clean": True,
+    }
