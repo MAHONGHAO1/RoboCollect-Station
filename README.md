@@ -2,7 +2,7 @@
 
 **边缘多臂数采控制面：录前 8 项体检、写盘隔离防 OOM、崩溃原子隔离与双 MCP 联动。**
 
-**简体中文（默认）** | [English](README.en.md) | [架构设计](docs/ARCHITECTURE.md) | [质量红线](CONSTRAINTS.md)
+**简体中文（默认）** | [English](README.en.md) | [架构设计](docs/ARCHITECTURE.md) | [质量红线](CONSTRAINTS.md) | [更新日志](CHANGELOG.md)
 
 [![CI](https://github.com/MAHONGHAO1/RoboCollect-Station/actions/workflows/tests.yml/badge.svg)](https://github.com/MAHONGHAO1/RoboCollect-Station/actions/workflows/tests.yml)
 [![Python 3.10–3.12](https://img.shields.io/badge/python-3.10--3.12-blue.svg)](pyproject.toml)
