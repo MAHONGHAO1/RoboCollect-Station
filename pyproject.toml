@@ -4,7 +4,7 @@ version = "0.4.1"
 description = "Process-isolated, bounded-memory embodied AI edge data collector with chaos fault injection and native LeRobot v2.1 output for RoboData Workbench"
 readme = "README.md"
 license = "MIT"
-authors = [{ name = "MaHongHao", email = "Mahonghao11@outlook.com" }]
+authors = [{ name = "MAHONGHAO", email = "Mahonghao11@outlook.com" }]
 requires-python = ">=3.10,<3.13"
 keywords = [
   "robotics",
