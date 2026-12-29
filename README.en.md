@@ -1,19 +1,21 @@
 # RoboCollect Station
 
-**Process-isolated edge capture control plane with 8-point preflight, bounded IPC, atomic crash recovery, and dual-MCP orchestration.**
+**Process-isolated edge capture engine with 8-point preflight, bounded IPC, atomic crash recovery, and optional dual-MCP orchestration.**
 
 [简体中文（默认）](README.md) | **English** | [Architecture Guide](docs/ARCHITECTURE.md) | [Quality Contract](CONSTRAINTS.md) | [Changelog](CHANGELOG.md)
 
 [![CI](https://github.com/MAHONGHAO1/RoboCollect-Station/actions/workflows/tests.yml/badge.svg)](https://github.com/MAHONGHAO1/RoboCollect-Station/actions/workflows/tests.yml)
 [![Python 3.10–3.12](https://img.shields.io/badge/python-3.10--3.12-blue.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![MCP Ready](https://img.shields.io/badge/MCP-8%20Tools%20%7C%20stdio%20%2B%20--attach-4338ca.svg)](#-4-ai-agent-native-control-plane-dual-mcp)
+[![MCP Ready](https://img.shields.io/badge/MCP-8%20Tools%20%7C%20Ops%20Only-4338ca.svg)](#4-optional-low-frequency-orchestration-plane-dual-mcp)
 [![Sister Project](https://img.shields.io/badge/Downstream-RoboData%20Workbench-059669.svg)](https://github.com/MAHONGHAO1/RoboData-Workbench)
 [![Interactive Sandbox](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages%203D-0ea5e9.svg)](https://mahonghao1.github.io/RoboCollect-Station/)
 
 RoboCollect Station `v0.4.1` is an open-source edge data collection control plane that pairs with **[RoboData Workbench](https://github.com/MAHONGHAO1/RoboData-Workbench)** in one pipeline: multi-stream time sync and hand-eye calibration → reliable `LeRobot v2.1` recording → read-only QC, 3×3 VLM pre-annotation, and `LeRobot v3.0` export.
 
 Test the full workflow without physical hardware using three DeepMind `mujoco_menagerie` arms — Franka Emika Panda, SO-ARM100, and ALOHA 2 bimanual — with a live Three.js 3D twin, draggable IK target orb, and WebGamepad teleoperation.
+
+> **Control boundary**: Real-time teleoperation and episode capture run strictly inside the local deterministic state machine (gamepad / hotkeys / isolated writer subprocess) — LLMs never enter the real-time servo loop. The optional MCP server is scoped to low-frequency ops: pre-shift health checks, unattended chaos drills, simulation batch runs, and post-shift handoff to RoboData for QC and export.
 
 ![RoboCollect Station live demo](docs/assets/robocollect-cockpit-demo.gif)
 *14-second capture: Franka Emika Panda dual-cam load and 8-point preflight → `LeRobot v2.1` recording with calibration and sync sidecars → live `RoboData` check green → hot-switch to 14-DOF ALOHA 2 bimanual → inject C3 `SIGKILL` into `QUARANTINED` → 1-click recovery keeping committed episodes intact.*
@@ -99,9 +101,9 @@ Windows 11, Python 3.12.16, dual `640×480 @ 30 Hz` RGB + 12-DOF:
 
 ---
 
-## 4. AI Agent-Native Control Plane (Dual MCP)
+## 4. Optional Low-Frequency Orchestration Plane (Dual MCP)
 
-Mount `robocollect mcp` alongside `robodata mcp` to drive preflight, recording, QC, 3×3 VLM pre-annotation, and export from Claude Desktop, Cursor, or Antigravity:
+Hands-on capture at the rig uses low-latency gamepads/station controls and the deterministic FSM — **MCP does not replace operator teleoperation**. Instead, mount `robocollect mcp` alongside `robodata mcp` as an optional low-frequency ops layer for pre-shift checks, unattended chaos regression, simulation batches, and post-shift QC/export handoff:
 
 ```json
 {
