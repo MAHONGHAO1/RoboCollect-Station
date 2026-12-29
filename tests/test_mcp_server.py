@@ -16,6 +16,12 @@ import uvicorn
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
+from robocollect.mcp_server.backend import (
+    SessionBackend,
+    apply_session_and_sim_control,
+    record_timed_episode,
+    validate_output_dir,
+)
 from robocollect.mcp_server.http_proxy import RemoteHttpBackend, _validate_attach_url
 from robocollect.mcp_server.server import create_mcp_server
 from robocollect.web.app import create_app
@@ -205,3 +211,128 @@ def test_mcp_real_stdio_client_handshake_and_record(tmp_path: Path) -> None:
             assert (ds_dir / "data" / "chunk-000" / "episode_000000.parquet").is_file()
 
     asyncio.run(_run_stdio())
+
+
+class _FakeHardwareBackend(SessionBackend):
+    """Minimal stub testing MCP guardrails without physical hardware."""
+
+    def __init__(self, *, adapter_mode: str = "hardware_robot", crash_on_poll: bool = False) -> None:
+        self._adapter_mode = adapter_mode
+        self._crash_on_poll = crash_on_poll
+        self._state = "ARMED"
+        self._polls = 0
+        self.control_calls = 0
+        self.stop_calls = 0
+
+    @property
+    def mode_label(self) -> str:
+        return "fake_hw"
+
+    def snapshot(self) -> dict[str, Any]:
+        if self._crash_on_poll and self._state == "RECORDING":
+            self._polls += 1
+            if self._polls >= 2:
+                self._state = "QUARANTINED"
+        return {
+            "app_version": "0.4.1",
+            "state": self._state,
+            "output_dir": "/tmp/fake",
+            "adapter": {"adapter_id": "lerobot_so101", "mode": self._adapter_mode},
+            "incidents": [{"event": "writer_killed"}] if self._state == "QUARANTINED" else [],
+        }
+
+    def capabilities(self, robodata_cli: str | None) -> dict[str, Any]:
+        _ = robodata_cli
+        return {}
+
+    def configure(self, **kwargs: Any) -> dict[str, Any]:
+        _ = kwargs
+        return self.snapshot()
+
+    def send_control(
+        self, dx: float = 0.0, dy: float = 0.0, extra: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        _ = (dx, dy, extra)
+        self.control_calls += 1
+        return {"ok": True}
+
+    def run_preflight(self) -> dict[str, Any]:
+        self._state = "ARMED"
+        return {"preflight": {"passed": True}, "state": "ARMED"}
+
+    def start_recording(self, task_prompt: str | None = None) -> dict[str, Any]:
+        _ = task_prompt
+        self._state = "RECORDING"
+        return {"state": "RECORDING"}
+
+    def stop_recording(self) -> dict[str, Any]:
+        self.stop_calls += 1
+        self._state = "IDLE"
+        return {"ok": True}
+
+    def update_chaos(self, patch: dict[str, Any]) -> dict[str, Any]:
+        return patch
+
+    def kill_writer_now(self) -> dict[str, Any]:
+        self._state = "QUARANTINED"
+        return {"killed": True}
+
+    def recover_quarantine(self) -> dict[str, Any]:
+        self._state = "IDLE"
+        return {"recovered_count": 1}
+
+    def discard_last(self) -> dict[str, Any]:
+        return {"discarded": True}
+
+    def shutdown(self) -> None:
+        return None
+
+
+def test_mcp_blocks_teleop_on_hardware_adapters() -> None:
+    for mode in ("hardware_robot", "hardware_camera", ""):
+        stub = _FakeHardwareBackend(adapter_mode=mode)
+        _snap, blocked = apply_session_and_sim_control(
+            stub,
+            cfg_kwargs={},
+            control_dx=0.2,
+            control_dy=-0.1,
+            extra={"gripper": 0.5},
+        )
+        assert blocked is not None
+        assert "simulation" in blocked
+        assert stub.control_calls == 0
+
+
+def test_mcp_timed_recording_aborts_early_on_quarantine() -> None:
+    stub = _FakeHardwareBackend(crash_on_poll=True)
+    t0 = time.monotonic()
+    res = record_timed_episode(stub, duration_s=10.0, auto_preflight=False)
+    elapsed = time.monotonic() - t0
+    assert res["ok"] is False
+    assert res["aborted"] is True
+    assert res["state"] == "QUARANTINED"
+    assert stub.stop_calls == 0
+    assert elapsed < 2.0
+
+
+def test_mcp_run_verification_rejects_traversal_and_unc_paths(tmp_path: Path) -> None:
+    for bad in ("../escape", r"\\server\share\out", "//server/share/out", "   "):
+        with pytest.raises(ValueError):
+            validate_output_dir(bad)
+
+    mcp, backend = create_mcp_server(output_dir=tmp_path / "verify_guard")
+    try:
+        async def _check() -> None:
+            raw = await mcp.call_tool(
+                "run_verification", {"suite": "chaos", "output_dir": "../escape"}
+            )
+            content = raw[0] if isinstance(raw, tuple) else raw
+            text = getattr(content[0], "text", "") if content else ""
+            assert "Parent traversal" in text or "not allowed" in text
+
+        try:
+            asyncio.run(_check())
+        except Exception as exc:
+            assert "Parent traversal" in str(exc) or "not allowed" in str(exc)
+    finally:
+        backend.shutdown()

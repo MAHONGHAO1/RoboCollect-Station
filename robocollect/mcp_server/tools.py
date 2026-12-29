@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any, Literal
 
 from mcp.server.fastmcp import FastMCP
@@ -11,7 +10,12 @@ from mcp.types import ToolAnnotations
 from ..bench import run_steady_state_benchmark
 from ..calibration import run_virtual_charuco_verification
 from ..faults.verify import verify_chaos_suite
-from .backend import SessionBackend, record_timed_episode
+from .backend import (
+    SessionBackend,
+    apply_session_and_sim_control,
+    record_timed_episode,
+    validate_output_dir,
+)
 
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True)
 _MUTATE_SAFE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False)
@@ -74,7 +78,7 @@ def _register_read_and_config_tools(
         description=(
             "Configure adapter (mujoco_arm, synthetic, webcam, gymnasium_sim), robot/env_id "
             "(franka_panda, so_arm100, aloha_bimanual), sink, fps, task_prompt, output_dir, "
-            "or send 3D IK teleoperation commands."
+            "or send simulation-only 3D IK teleop commands (blocked on real hardware adapters)."
         ),
         annotations=_MUTATE_SAFE,
     )
@@ -91,33 +95,29 @@ def _register_read_and_config_tools(
         gripper: float | None = None,
         control_mode: str | None = None,
     ) -> dict[str, Any]:
-        has_cfg = any(
-            v is not None for v in (adapter_id, env_id, sink_id, fps, task_prompt, output_dir)
-        )
-        snap = (
-            backend.configure(
-                adapter_id=adapter_id,
-                env_id=env_id,
-                sink_id=sink_id,
-                fps=fps,
-                task_prompt=task_prompt,
-                output_dir=output_dir,
-            )
-            if has_cfg
-            else backend.snapshot()
-        )
         extra = {
             k: v
-            for k, v in {
-                "dz": control_dz,
-                "gripper": gripper,
-                "mode": control_mode,
-            }.items()
+            for k, v in {"dz": control_dz, "gripper": gripper, "mode": control_mode}.items()
             if v is not None
         }
-        if control_dx is not None or control_dy is not None or extra:
-            backend.send_control(float(control_dx or 0.0), float(control_dy or 0.0), extra=extra)
-        return _compact_snapshot(snap, backend.mode_label)
+        snap, blocked_reason = apply_session_and_sim_control(
+            backend,
+            cfg_kwargs={
+                "adapter_id": adapter_id,
+                "env_id": env_id,
+                "sink_id": sink_id,
+                "fps": fps,
+                "task_prompt": task_prompt,
+                "output_dir": output_dir,
+            },
+            control_dx=control_dx,
+            control_dy=control_dy,
+            extra=extra,
+        )
+        compact = _compact_snapshot(snap, backend.mode_label)
+        if blocked_reason is not None:
+            return {"ok": False, "blocked": True, "reason": blocked_reason, **compact}
+        return compact
 
     @mcp.tool(
         name="run_preflight",
@@ -170,7 +170,7 @@ def _register_recording_tools(mcp: FastMCP, backend: SessionBackend) -> None:
         height: int = 240,
         output_dir: str | None = None,
     ) -> dict[str, Any]:
-        target = Path(output_dir) if output_dir else None
+        target = validate_output_dir(output_dir) if output_dir else None
         if suite == "calibration":
             return run_virtual_charuco_verification()
         if suite == "bench":
