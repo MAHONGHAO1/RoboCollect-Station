@@ -1,19 +1,21 @@
 # RoboCollect Station
 
-**边缘多臂数采控制面：录前 8 项体检、写盘隔离防 OOM、崩溃原子隔离与双 MCP 联动。**
+**边缘多臂数采引擎：录前 8 项体检、写盘隔离防 OOM、崩溃原子隔离与可选双 MCP 编排。**
 
 **简体中文（默认）** | [English](README.en.md) | [架构设计](docs/ARCHITECTURE.md) | [质量红线](CONSTRAINTS.md) | [更新日志](CHANGELOG.md)
 
 [![CI](https://github.com/MAHONGHAO1/RoboCollect-Station/actions/workflows/tests.yml/badge.svg)](https://github.com/MAHONGHAO1/RoboCollect-Station/actions/workflows/tests.yml)
 [![Python 3.10–3.12](https://img.shields.io/badge/python-3.10--3.12-blue.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![MCP Ready](https://img.shields.io/badge/MCP-8%20Tools%20%7C%20stdio%20%2B%20--attach-4338ca.svg)](#-四ai-agent-原生控制面双-mcp-串联采集与质检)
+[![MCP Ready](https://img.shields.io/badge/MCP-8%20Tools%20%7C%20Ops%20Only-4338ca.svg)](#四可选低频编排控制面双-mcp-串联巡检回归与质检)
 [![Sister Project](https://img.shields.io/badge/Downstream-RoboData%20Workbench-059669.svg)](https://github.com/MAHONGHAO1/RoboData-Workbench)
 [![在线交互沙盒](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages%203D-0ea5e9.svg)](https://mahonghao1.github.io/RoboCollect-Station/)
 
 RoboCollect Station 是面向具身智能边缘数采的开源控制面 `v0.4.1`，与下游 **[RoboData Workbench](https://github.com/MAHONGHAO1/RoboData-Workbench)** 共享暗黑工作站视觉体系，组成「多流时间同步与手眼标定 → 边缘稳态落盘 LeRobot v2.1 → 只读质检、3D 复核、3×3 预标注与 LeRobot v3.0 导出」完整链路。
 
 没有真机也能在本地跑通全流程：内置 DeepMind `mujoco_menagerie` 三款机械臂 Franka Emika Panda、SO-ARM100 与 ALOHA 2 双臂，搭配 Three.js 3D 数字孪生、实时 IK 拖拽与 WebGamepad 手柄遥操。
+
+> **控制边界**：高频遥操与实时采集全程运行在本地确定性状态机中（手柄 / 快捷键 / 独立写盘子进程），绝不把大模型放进实时伺服控制环；内置 MCP Server 仅服务于低频运维编排——盘前巡检、无人值守混沌回归与仿真联调，以及盘后自动交接给 RoboData 做质检与导出。
 
 ![RoboCollect Station 实机全链路演示](docs/assets/robocollect-cockpit-demo.gif)
 *14 秒录屏：Franka Emika Panda 双摄加载与 8 项班前体检 → 落盘 LeRobot v2.1 及标定同步副文件 → 调用 `RoboData` 质检通过 → 切换 14-DOF ALOHA 2 双臂三摄 → 注入 C3 写盘强杀进入 `QUARANTINED` → 一键隔离恢复，已提交剧集保持完好。*
@@ -103,9 +105,9 @@ robocollect record --adapter mujoco_arm --env-id franka_panda --duration 3 --out
 
 ---
 
-## 四、AI Agent 原生控制面（双 MCP 串联采集与质检）
+## 四、可选低频编排控制面（双 MCP 串联巡检、回归与质检）
 
-同时挂载 `robocollect mcp` 与 `robodata mcp` 后，可用自然语言串联仿真选型、体检、录制、质检、3×3 预标注与导出：
+工位现场录包走低延迟物理手柄/操作台与确定性状态机；**MCP 并非用于替代操作员手动遥操**，而是作为可选的低频自动化编排接口，同时挂载 `robocollect mcp` 与 `robodata mcp` 来串联盘前巡检、无人值守混沌回归、仿真批量采样以及盘后质检导出：
 
 ```json
 {
