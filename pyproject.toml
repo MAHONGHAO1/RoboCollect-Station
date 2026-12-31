@@ -55,6 +55,12 @@ sim = [
 mcp = [
   "mcp>=1.9,<2",
 ]
+formats = [
+  "h5py>=3.12,<4",
+]
+lerobot = [
+  "lerobot>=0.4,<0.8",
+]
 all = [
   "fastapi>=0.115,<1",
   "uvicorn[standard]>=0.34,<1",
@@ -96,7 +102,7 @@ check_untyped_defs = true
 no_implicit_optional = true
 
 [[tool.mypy.overrides]]
-module = ["av", "av.*", "cv2", "gymnasium", "gymnasium.*", "mujoco", "pyarrow", "pyarrow.*"]
+module = ["av", "av.*", "cv2", "gymnasium", "gymnasium.*", "h5py", "lerobot", "lerobot.*", "mujoco", "pyarrow", "pyarrow.*"]
 ignore_missing_imports = true
 
 [project.scripts]

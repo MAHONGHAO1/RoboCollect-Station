@@ -20,6 +20,7 @@ class SessionState(str, Enum):
     RECORDING = "RECORDING"
     DEGRADED = "DEGRADED"
     FINALIZING = "FINALIZING"
+    REVIEW_PENDING = "REVIEW_PENDING"
     QUARANTINED = "QUARANTINED"
     RECOVERING = "RECOVERING"
 
@@ -38,7 +39,17 @@ _ALLOWED_TRANSITIONS: dict[SessionState, set[SessionState]] = {
         SessionState.FINALIZING,
         SessionState.QUARANTINED,
     },
-    SessionState.FINALIZING: {SessionState.IDLE, SessionState.ARMED, SessionState.QUARANTINED},
+    SessionState.FINALIZING: {
+        SessionState.IDLE,
+        SessionState.ARMED,
+        SessionState.REVIEW_PENDING,
+        SessionState.QUARANTINED,
+    },
+    SessionState.REVIEW_PENDING: {
+        SessionState.ARMED,
+        SessionState.QUARANTINED,
+        SessionState.RECOVERING,
+    },
     SessionState.QUARANTINED: {SessionState.RECOVERING},
     SessionState.RECOVERING: {SessionState.IDLE},
 }

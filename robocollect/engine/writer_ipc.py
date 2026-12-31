@@ -65,6 +65,7 @@ class IsolatedWriterHandle:
         initial_delay_ms: float = 0.0,
         queue_capacity: int = 64,
         drop_policy: DropPolicy | None = None,
+        defer_commit: bool = False,
     ) -> None:
         self.job = job
         self.queue_capacity = max(4, int(queue_capacity))
@@ -75,7 +76,7 @@ class IsolatedWriterHandle:
             target=writer_process_main,
             args=(
                 job, initial_delay_ms, drop_policy or DropPolicy(),
-                self._frame_queue, self._status_queue,
+                self._frame_queue, self._status_queue, defer_commit,
             ),
             daemon=True,
         )
@@ -86,6 +87,7 @@ class IsolatedWriterHandle:
         self.frames_dropped: int = 0
         self.steps_captured: int = 0
         self.max_queue_depth: int = 0
+        self.staged_payload: dict[str, Any] | None = None
         self.done_payload: dict[str, Any] | None = None
         self._closed: bool = False
 
@@ -164,6 +166,10 @@ class IsolatedWriterHandle:
             self.frames_written = int(msg.get("frames_written", self.frames_written))
             self.last_rss_mb = float(msg.get("rss_mb", self.last_rss_mb))
             self.last_cpu_pct = float(msg.get("cpu_pct", self.last_cpu_pct))
+        elif kind == "staged":
+            self.frames_written = int(msg.get("frames_written", self.frames_written))
+            self.last_rss_mb = float(msg.get("rss_mb", self.last_rss_mb))
+            self.staged_payload = msg
         elif kind == "done":
             self.frames_written = int(msg.get("frames_written", self.frames_written))
             self.last_rss_mb = float(msg.get("rss_mb", self.last_rss_mb))
@@ -193,12 +199,7 @@ class IsolatedWriterHandle:
             except queue.Full:
                 self.poll_status()
 
-    def finish(
-        self, *, timeout_s: float = 30.0, sidecars: dict[str, Any] | None = None
-    ) -> dict[str, Any]:
-        """Send EOF (captured step count + episode sidecars) and wait for the commit result."""
-        if self._process.is_alive():
-            self._send_eof(timeout_s, dict(sidecars or {}))
+    def _wait_for_done(self, timeout_s: float) -> dict[str, Any]:
         deadline = time.monotonic() + timeout_s
         while self.done_payload is None and time.monotonic() < deadline:
             self.poll_status()
@@ -217,3 +218,39 @@ class IsolatedWriterHandle:
             "error": f"Writer exited unexpectedly (exitcode={self._process.exitcode})",
             "frames_written": self.frames_written,
         }
+
+    def finish(
+        self, *, timeout_s: float = 30.0, sidecars: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Send EOF (captured step count + episode sidecars) and wait for the commit result."""
+        if self._process.is_alive():
+            self._send_eof(timeout_s, dict(sidecars or {}))
+        return self._wait_for_done(timeout_s)
+
+    def finish_to_staging(
+        self, *, timeout_s: float = 30.0, sidecars: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Send EOF and pause after staging so parent can run QC before isolated child commit."""
+        if self._process.is_alive():
+            self._send_eof(timeout_s, dict(sidecars or {}))
+        deadline = time.monotonic() + timeout_s
+        while (
+            self.staged_payload is None
+            and self.done_payload is None
+            and time.monotonic() < deadline
+        ):
+            self.poll_status()
+            if not self._process.is_alive():
+                self.poll_status()
+                break
+            time.sleep(0.02)
+        if self.staged_payload is not None:
+            return self.staged_payload
+        return self._wait_for_done(0.5)
+
+    def complete_deferred(self, *, commit: bool, timeout_s: float = 30.0) -> dict[str, Any]:
+        """Instruct paused child writer to run crash-isolated commit or exit leaving staging."""
+        if self._process.is_alive() and not self._closed:
+            with contextlib.suppress(queue.Full, ValueError, OSError):
+                self._frame_queue.put(("commit",) if commit else ("defer",), timeout=2.0)
+        return self._wait_for_done(timeout_s if commit else 3.0)

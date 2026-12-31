@@ -113,13 +113,17 @@ def _run_robodata_handoff_check(dataset_root: Path) -> dict[str, Any]:
 
 
 def _register_read_routes(
-    router: APIRouter, controller: EdgeSessionController, frontend_version_match: bool
+    router: APIRouter,
+    controller: EdgeSessionController,
+    frontend_version_match: bool,
+    ui_mode: str,
 ) -> None:
     @router.get("/api/health")
     def get_health() -> dict[str, Any]:
         return {
             "status": "ok",
             "version": APP_VERSION,
+            "ui_mode": ui_mode,
             "state": controller.state.value,
             "scope": "loopback",
             "frontend_version_match": frontend_version_match,
@@ -222,11 +226,14 @@ def _register_ops_routes(router: APIRouter, controller: EdgeSessionController) -
 
 
 def build_router(
-    controller: EdgeSessionController, *, frontend_version_match: bool = True
+    controller: EdgeSessionController,
+    *,
+    frontend_version_match: bool = True,
+    ui_mode: str = "station",
 ) -> APIRouter:
     """Create FastAPI router bound to a single EdgeSessionController instance."""
     router = APIRouter()
-    _register_read_routes(router, controller, frontend_version_match)
+    _register_read_routes(router, controller, frontend_version_match, ui_mode)
     _register_config_routes(router, controller)
     _register_recording_routes(router, controller)
     _register_ops_routes(router, controller)

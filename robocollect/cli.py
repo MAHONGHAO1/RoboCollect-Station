@@ -15,6 +15,9 @@ from pathlib import Path
 
 from .adapters.registry import list_adapters, sim_extra_installed
 from .bench import format_benchmark_summary, run_steady_state_benchmark
+from .cli_export import register_export_subparser
+from .cli_shift import add_robot_option_flags, parse_adapter_options, register_shift_subparser
+from .cli_watch import register_watch_subparser
 from .engine.session import EdgeSessionController
 from .faults.verify import verify_chaos_suite
 from .sinks.registry import list_sinks
@@ -41,6 +44,8 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         "camera_extra_installed": importlib.util.find_spec("cv2") is not None,
         "sim_extra_installed": sim_extra_installed(),
         "mcp_extra_installed": importlib.util.find_spec("mcp") is not None,
+        "formats_extra_installed": importlib.util.find_spec("h5py") is not None,
+        "lerobot_extra_installed": importlib.util.find_spec("lerobot") is not None,
         "robodata_cli_path": robodata_cli or "",
         "adapters": adapters,
         "sinks": list_sinks(),
@@ -96,7 +101,6 @@ def _cmd_bench(args: argparse.Namespace) -> int:
 
 
 def _cmd_record(args: argparse.Namespace) -> int:
-    opts = {"env_id": args.env_id} if args.env_id else None
     ctrl = EdgeSessionController(
         output_dir=args.output_dir,
         adapter_id=args.adapter,
@@ -105,7 +109,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
         width=int(args.width),
         height=int(args.height),
         task_prompt=args.task,
-        adapter_options=opts,
+        adapter_options=parse_adapter_options(args),
     )
     try:
         preflight = ctrl.run_preflight()
@@ -168,7 +172,14 @@ def _cmd_serve(args: argparse.Namespace) -> int:
                 port = candidate
                 break
 
-    app = create_app(output_dir=args.output_dir, adapter_id=args.adapter, fps=int(args.fps))
+    mode = "demo" if args.demo else "station"
+    app = create_app(
+        output_dir=args.output_dir,
+        adapter_id=args.adapter,
+        fps=int(args.fps),
+        adapter_options=parse_adapter_options(args),
+        ui_mode=mode,
+    )
     url = f"http://{host}:{port}"
     print(f"RoboCollect Station v{APP_VERSION} running at {url}")
     if not args.no_browser:
@@ -219,7 +230,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--height", type=int, default=480)
     p_rec.add_argument("--duration", type=float, default=5.0)
     p_rec.add_argument("--task", default="cli_demo_task")
+    add_robot_option_flags(p_rec)
     p_rec.set_defaults(handler=_cmd_record)
+
+    register_shift_subparser(sub)
 
     p_chk = sub.add_parser("check-robodata", help="Verify recorded dataset via RoboData CLI")
     p_chk.add_argument("data_root", type=Path)
@@ -234,7 +248,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_srv.add_argument("--host", default="127.0.0.1")
     p_srv.add_argument("--port", type=int, default=DEFAULT_PORT)
     p_srv.add_argument("--no-browser", action="store_true")
+    p_srv.add_argument("--demo", action="store_true", help="Launch legacy 3D sandbox demo cockpit")
+    add_robot_option_flags(p_srv)
     p_srv.set_defaults(handler=_cmd_serve)
+
+    register_watch_subparser(sub)
+    register_export_subparser(sub)
 
     p_mcp = sub.add_parser("mcp", help="Run RoboCollect Station MCP server over stdio")
     p_mcp.add_argument(
