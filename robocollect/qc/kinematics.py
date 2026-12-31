@@ -159,11 +159,11 @@ def extract_desk_xy(
     if explicit is not None:
         return explicit, "explicit_xy"
 
+    if desk_bounds is not None:
+        return desk_bounds.normalize(raw_polar_uv(state)), "desk_calibrated"
+
     fk = _try_builtin_fk(sample, state)
     if fk is not None:
         return fk, "builtin_fk"
 
-    uv = raw_polar_uv(state)
-    if desk_bounds is not None:
-        return desk_bounds.normalize(uv), "desk_calibrated"
-    return uv, "polar_sector"
+    return raw_polar_uv(state), "polar_sector"

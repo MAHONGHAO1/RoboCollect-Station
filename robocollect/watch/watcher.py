@@ -55,6 +55,7 @@ class CompanionWatchController:
             else default_watch_state_dir(self._watch_dir)
         )
         self._lock = threading.RLock()
+        self._poll_lock = threading.Lock()
         self._stability = FileStabilityTracker(stable_ms=stable_ms)
         self._poll_s = max(0.05, float(poll_interval_s))
         self._ledger_path = self._state_dir / "qc_ledger.jsonl"
@@ -113,20 +114,21 @@ class CompanionWatchController:
 
     def poll_once(self) -> list[EpisodeQCReport]:
         """Execute one deterministic read-only discovery + QC pass over ``watch_dir``."""
-        fmt = detect_watch_format(self._watch_dir)
-        refs, status = discover_episodes(self._watch_dir, fmt, self._stability)
-        new_reports: list[EpisodeQCReport] = []
-        for ref in refs:
-            try:
-                rep = self._process_ref(ref)
-                if rep is not None:
-                    new_reports.append(rep)
-            except Exception:
-                status = "awaiting_flush"
-        with self._lock:
-            self._format = fmt
-            self._watcher_status = status
-        return new_reports
+        with self._poll_lock:
+            fmt = detect_watch_format(self._watch_dir)
+            refs, status = discover_episodes(self._watch_dir, fmt, self._stability)
+            new_reports: list[EpisodeQCReport] = []
+            for ref in refs:
+                try:
+                    rep = self._process_ref(ref)
+                    if rep is not None:
+                        new_reports.append(rep)
+                except Exception:
+                    status = "awaiting_flush"
+            with self._lock:
+                self._format = fmt
+                self._watcher_status = status
+            return new_reports
 
     def _loop(self) -> None:
         while not self._stop_evt.is_set():

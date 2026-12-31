@@ -10,12 +10,18 @@ from typing import Any
 
 import numpy as np
 
+from .conflicts import (
+    MAX_HISTORY_EPS,
+    build_conflict_findings,
+    deserialize_anchors,
+    detect_conflicts,
+    sample_motion_anchors,
+    serialize_anchors,
+)
 from .kinematics import DeskBounds, extract_desk_xy, load_desk_bounds, save_desk_bounds
 from .types import CheckFinding, CoordMode, CoverageSnapshot, EpisodeSample, QCThresholds
 
 GRID_SIZE = 8
-_ANCHORS_PER_EP = 12
-_MAX_HISTORY_EPS = 120
 
 
 def _cell_direction_labels(row: int, col: int) -> tuple[str, str]:
@@ -36,16 +42,13 @@ def _cell_direction_labels(row: int, col: int) -> tuple[str, str]:
 
 def _pick_cold_cell(grid: list[list[int]]) -> tuple[int, int]:
     arr = np.asarray(grid, dtype=np.int64)
-    total = int(np.sum(arr))
-    if total == 0:
+    if int(np.sum(arr)) == 0:
         return (3, 3)
-    # Prefer interior cells (1..6) so operators are guided inside reachable tabletop bounds
     inner = arr[1 : GRID_SIZE - 1, 1 : GRID_SIZE - 1]
     min_val = int(np.min(inner))
     zeros = np.argwhere(inner == min_val)
     if zeros.size == 0:
         return (3, 3)
-    # Pick the cold cell farthest from the current density centroid to boost spread
     ys, xs = np.nonzero(arr)
     cy, cx = float(np.mean(ys)), float(np.mean(xs))
     best_rc = (int(zeros[0][0]) + 1, int(zeros[0][1]) + 1)
@@ -82,53 +85,6 @@ def _normalize_xy_to_grid(
     return np.column_stack([nx, ny]), bounds
 
 
-def _sample_motion_anchors(state: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    s = np.asarray(state, dtype=np.float64)
-    if s.ndim == 1:
-        s = s[:, None]
-    if s.shape[0] < 6 or s.shape[1] == 0:
-        return np.zeros((0, 1), dtype=np.float64), np.zeros((0, 1), dtype=np.float64)
-    h = min(3, max(1, s.shape[0] // 8))
-    base = s[:-h]
-    vel = s[h:] - s[:-h]
-    n_pick = min(_ANCHORS_PER_EP, base.shape[0])
-    pick = np.unique(np.linspace(0, base.shape[0] - 1, n_pick).round().astype(int))
-    return base[pick], vel[pick]
-
-
-def _detect_conflicts(
-    new_s: np.ndarray,
-    new_v: np.ndarray,
-    history: list[tuple[int, np.ndarray, np.ndarray]],
-    th: QCThresholds,
-) -> list[int]:
-    if new_s.shape[0] < 3 or not history:
-        return []
-    dim = new_s.shape[1]
-    all_s = np.vstack([new_s] + [h[1] for h in history if h[1].shape[1] == dim])
-    s_std = np.maximum(np.std(all_s, axis=0), 1e-3)
-    new_sn = new_s / s_std
-    new_vn = new_v / np.maximum(np.linalg.norm(new_v, axis=1, keepdims=True), 1e-5)
-    new_mag = np.linalg.norm(new_v, axis=1)
-
-    conflicts: list[int] = []
-    for prev_idx, prev_s, prev_v in history:
-        if prev_s.shape[1] != dim or prev_s.shape[0] < 3:
-            continue
-        prev_sn = prev_s / s_std
-        prev_vn = prev_v / np.maximum(np.linalg.norm(prev_v, axis=1, keepdims=True), 1e-5)
-        prev_mag = np.linalg.norm(prev_v, axis=1)
-        diff_sn = new_sn[:, None, :] - prev_sn[None, :, :]
-        dists = np.linalg.norm(diff_sn, axis=2) / np.sqrt(float(dim))
-        cos_mat = new_vn @ prev_vn.T
-        moving = (new_mag[:, None] > 0.02) & (prev_mag[None, :] > 0.02)
-        opposing = (dists < th.conflict_state_dist) & (cos_mat < th.conflict_cos_thresh) & moving
-        hits = int(np.sum(opposing))
-        if hits >= th.conflict_min_hits:
-            conflicts.append(prev_idx)
-    return conflicts
-
-
 @dataclass
 class _TaskCoverageState:
     mode: CoordMode = "polar_sector"
@@ -139,10 +95,11 @@ class _TaskCoverageState:
     episode_count: int = 0
     seen_episodes: set[int] = field(default_factory=set)
     anchors: list[tuple[int, np.ndarray, np.ndarray]] = field(default_factory=list)
+    last_conflicts: list[int] = field(default_factory=list)
 
 
 class CoverageTracker:
-    """Thread-safe incremental workspace heatmap and same-task conflict detector."""
+    """Thread-safe incremental workspace heatmap and persisted same-task conflict detector."""
 
     def __init__(self, *, state_dir: Path | None = None) -> None:
         self._lock = threading.Lock()
@@ -173,7 +130,7 @@ class CoverageTracker:
                 self._tasks.pop(task, None)
             self._persist_locked()
 
-    def snapshot(self, task: str = "") -> CoverageSnapshot:
+    def snapshot(self, task: str = "", *, conflicts: list[int] | None = None) -> CoverageSnapshot:
         with self._lock:
             if not task and self._tasks:
                 task = next(iter(reversed(self._tasks)))
@@ -184,9 +141,10 @@ class CoverageTracker:
                     task=task, mode="polar_sector", grid=empty, coverage_pct=0.0,
                     active_cells=0, total_cells=GRID_SIZE * GRID_SIZE,
                     cold_cell=(3, 3), cold_zone_zh="桌面中央区域", cold_zone_en="desk center",
-                    episode_count=0,
+                    episode_count=0, conflict_episodes=list(conflicts or []),
                 )
-            return self._build_snapshot_locked(task, st, [])
+            eff_conflicts = list(st.last_conflicts) if conflicts is None else list(conflicts)
+            return self._build_snapshot_locked(task, st, eff_conflicts)
 
     def _build_snapshot_locked(
         self, task: str, st: _TaskCoverageState, conflicts: list[int]
@@ -202,25 +160,41 @@ class CoverageTracker:
             episode_count=st.episode_count, conflict_episodes=conflicts,
         )
 
+    def check_conflicts(
+        self, sample: EpisodeSample, th: QCThresholds
+    ) -> tuple[list[int], list[CheckFinding]]:
+        """Read-only action-conflict check against committed same-task history."""
+        anchors_s, anchors_v = sample_motion_anchors(sample.state)
+        task = sample.task or "default_task"
+        with self._lock:
+            st = self._tasks.get(task)
+            history = list(st.anchors) if st is not None else []
+        conflicts = detect_conflicts(
+            anchors_s, anchors_v, history, th, exclude_episode=sample.episode_index
+        )
+        return conflicts, build_conflict_findings(conflicts)
+
     def update(
         self, sample: EpisodeSample, th: QCThresholds
     ) -> tuple[int, list[int], CoverageSnapshot, list[CheckFinding]]:
         """Update task grid with one episode and emit coverage / action-conflict findings."""
         xy, mode = extract_desk_xy(sample, desk_bounds=self._desk_bounds)
-        anchors_s, anchors_v = _sample_motion_anchors(sample.state)
+        anchors_s, anchors_v = sample_motion_anchors(sample.state)
         task = sample.task or "default_task"
 
         with self._lock:
             st = self._tasks.setdefault(task, _TaskCoverageState(mode=mode))
             st.mode = mode
-            conflicts = _detect_conflicts(anchors_s, anchors_v, st.anchors, th)
+            conflicts = detect_conflicts(
+                anchors_s, anchors_v, st.anchors, th, exclude_episode=sample.episode_index
+            )
+            st.last_conflicts = list(conflicts)
             new_cells = 0
             if xy.shape[0] > 0:
                 norm_xy, st.bounds = _normalize_xy_to_grid(xy, mode, st.bounds)
                 cols = np.clip((norm_xy[:, 0] * GRID_SIZE).astype(int), 0, GRID_SIZE - 1)
                 rows = np.clip(((1.0 - norm_xy[:, 1]) * GRID_SIZE).astype(int), 0, GRID_SIZE - 1)
-                visited = set(zip(rows.tolist(), cols.tolist(), strict=True))
-                for r, c in visited:
+                for r, c in set(zip(rows.tolist(), cols.tolist(), strict=True)):
                     if st.grid[r][c] == 0:
                         new_cells += 1
                     st.grid[r][c] += 1
@@ -229,25 +203,12 @@ class CoverageTracker:
                 st.episode_count += 1
                 if anchors_s.shape[0] >= 3:
                     st.anchors.append((sample.episode_index, anchors_s, anchors_v))
-                    if len(st.anchors) > _MAX_HISTORY_EPS:
-                        st.anchors = st.anchors[-_MAX_HISTORY_EPS:]
+                    if len(st.anchors) > MAX_HISTORY_EPS:
+                        st.anchors = st.anchors[-MAX_HISTORY_EPS:]
             snap = self._build_snapshot_locked(task, st, conflicts)
             self._persist_locked()
 
-        findings: list[CheckFinding] = []
-        if conflicts:
-            first_c = conflicts[0]
-            findings.append(
-                CheckFinding(
-                    rule_id="action_conflict",
-                    category="coverage",
-                    severity="warn",
-                    summary_zh=f"与第 #{first_c} 条同位姿动作方向相反，容易把策略训懵",
-                    summary_en=f"Opposing action direction vs episode #{first_c} at similar state",
-                    metrics={"conflict_episodes": conflicts[:5]},
-                )
-            )
-        return new_cells, conflicts, snap, findings
+        return new_cells, conflicts, snap, build_conflict_findings(conflicts)
 
     def _persist_locked(self) -> None:
         if self._state_dir is None:
@@ -260,6 +221,7 @@ class CoverageTracker:
                 "grid": st.grid,
                 "episode_count": st.episode_count,
                 "seen_episodes": sorted(st.seen_episodes),
+                "anchors": serialize_anchors(st.anchors),
             }
             for t, st in self._tasks.items()
         }
@@ -284,5 +246,6 @@ class CoverageTracker:
                 bounds=item.get("bounds"),
                 grid=item["grid"],
                 episode_count=int(item.get("episode_count", 0)),
-                seen_episodes=set(int(i) for i in item.get("seen_episodes", [])),
+                seen_episodes={int(i) for i in item.get("seen_episodes", [])},
+                anchors=deserialize_anchors(item.get("anchors")),
             )

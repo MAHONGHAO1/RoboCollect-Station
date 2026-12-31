@@ -9,9 +9,26 @@ import socket
 import sys
 import time
 import webbrowser
+from pathlib import Path
+from typing import Any
 
-from .version import APP_VERSION
+from .version import APP_VERSION, DEFAULT_PORT
 from .watch import CompanionWatchController
+
+
+def register_watch_subparser(sub: Any) -> None:
+    """Register `robocollect watch` zero-intrusion read-only companion monitor."""
+    p_watch = sub.add_parser("watch", help="Zero-intrusion read-only companion QC monitor")
+    p_watch.add_argument("watch_dir", type=Path)
+    p_watch.add_argument("--state-dir", type=Path, default=None)
+    p_watch.add_argument("--stable-ms", type=float, default=400.0)
+    p_watch.add_argument("--host", default="127.0.0.1")
+    p_watch.add_argument("--port", type=int, default=DEFAULT_PORT)
+    p_watch.add_argument("--headless", action="store_true")
+    p_watch.add_argument("--once", action="store_true")
+    p_watch.add_argument("--json", action="store_true")
+    p_watch.add_argument("--no-browser", action="store_true")
+    p_watch.set_defaults(handler=run_watch_command)
 
 
 def _format_cli_report(rep: dict[str, object]) -> str:

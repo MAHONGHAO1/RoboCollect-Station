@@ -7,6 +7,7 @@ interface CoverageHeatmapCardProps {
   lang: Lang;
   coverage: CoverageSnapshot | null;
   deskBounds: DeskBoundsInput | null;
+  liveUv?: [number, number] | null;
   busy: boolean;
   onCalibrateCorners: (bounds: DeskBoundsInput) => void;
   onResetCoverage: () => void;
@@ -31,6 +32,7 @@ export function CoverageHeatmapCard({
   lang,
   coverage,
   deskBounds,
+  liveUv,
   busy,
   onCalibrateCorners,
   onResetCoverage,
@@ -40,6 +42,11 @@ export function CoverageHeatmapCard({
   const [fr, setFr] = useState(deskBounds ? deskBounds.front_right.join(',') : '0.4,0.4');
   const [bl, setBl] = useState(deskBounds ? deskBounds.back_left.join(',') : '-0.4,-0.2');
   const [br, setBr] = useState(deskBounds ? deskBounds.back_right.join(',') : '0.4,-0.2');
+
+  const captureLiveTo = (setter: (v: string) => void) => {
+    if (!liveUv) return;
+    setter(`${liveUv[0].toFixed(3)},${liveUv[1].toFixed(3)}`);
+  };
 
   const grid = coverage?.grid || Array.from({ length: 8 }, () => Array<number>(8).fill(0));
   const maxVal = Math.max(1, ...grid.flat());
@@ -201,14 +208,48 @@ export function CoverageHeatmapCard({
           className="rounded-lg p-2.5 border flex flex-col gap-2 text-xs"
           style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
         >
-          <div style={{ color: 'var(--fg-secondary)' }}>
-            {pickText(lang, '输入桌面四角底座/伸展坐标 (u,v)：', 'Enter 4 desk corner coordinates (u,v):')}
+          <div className="flex items-center justify-between gap-2" style={{ color: 'var(--fg-secondary)' }}>
+            <span>
+              {liveUv
+                ? pickText(lang, '将机械臂依次移到桌面四角，点击“采当前点”：', 'Move arm to each desk corner & click Capture:')
+                : pickText(lang, '输入桌面四角底座/伸展坐标 (u,v)：', 'Enter 4 desk corner coordinates (u,v):')}
+            </span>
+            {liveUv && (
+              <span className="mono text-[10px] tabular-nums" style={{ color: 'var(--accent)' }}>
+                ({liveUv[0].toFixed(2)}, {liveUv[1].toFixed(2)})
+              </span>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-1.5">
-            <input value={bl} onChange={(e) => setBl(e.target.value)} aria-label="back-left" className="px-2 py-1 rounded border mono text-[11px]" style={{ background: 'var(--bg-panel)', borderColor: 'var(--border-subtle)' }} />
-            <input value={br} onChange={(e) => setBr(e.target.value)} aria-label="back-right" className="px-2 py-1 rounded border mono text-[11px]" style={{ background: 'var(--bg-panel)', borderColor: 'var(--border-subtle)' }} />
-            <input value={fl} onChange={(e) => setFl(e.target.value)} aria-label="front-left" className="px-2 py-1 rounded border mono text-[11px]" style={{ background: 'var(--bg-panel)', borderColor: 'var(--border-subtle)' }} />
-            <input value={fr} onChange={(e) => setFr(e.target.value)} aria-label="front-right" className="px-2 py-1 rounded border mono text-[11px]" style={{ background: 'var(--bg-panel)', borderColor: 'var(--border-subtle)' }} />
+            {(
+              [
+                ['back-left', pickText(lang, '后左', 'Back-L'), bl, setBl],
+                ['back-right', pickText(lang, '后右', 'Back-R'), br, setBr],
+                ['front-left', pickText(lang, '前左', 'Front-L'), fl, setFl],
+                ['front-right', pickText(lang, '前右', 'Front-R'), fr, setFr],
+              ] as const
+            ).map(([key, label, val, setter]) => (
+              <div key={key} className="flex items-center gap-1">
+                <input
+                  value={val}
+                  onChange={(e) => setter(e.target.value)}
+                  aria-label={key}
+                  className="min-w-0 flex-1 px-1.5 py-1 rounded border mono text-[11px]"
+                  style={{ background: 'var(--bg-panel)', borderColor: 'var(--border-subtle)' }}
+                />
+                {liveUv && (
+                  <button
+                    type="button"
+                    data-testid={`capture-corner-${key}`}
+                    onClick={() => captureLiveTo(setter)}
+                    className="px-1.5 py-1 rounded border text-[10px] shrink-0 cursor-pointer"
+                    style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
+                  >
+                    {label}
+                  </button>
+                )}
+              </div>
+            ))}
           </div>
           <button
             type="button"

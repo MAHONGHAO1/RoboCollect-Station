@@ -1,4 +1,5 @@
 import { AlertTriangle, CheckCircle2, Clock, RotateCcw, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
 import { pickText, type Lang } from '../cockpit/i18n';
 import type { EpisodeQCReport } from './types';
 
@@ -9,7 +10,7 @@ interface TrafficLightHeroProps {
   busy: boolean;
   watcherStatus?: string;
   onDiscardPending?: () => void;
-  onApprovePending?: () => void;
+  onApprovePending?: (reason?: string) => void;
 }
 
 const LIGHT_STYLES = {
@@ -48,6 +49,7 @@ export function TrafficLightHero({
   onDiscardPending,
   onApprovePending,
 }: TrafficLightHeroProps) {
+  const [overrideReason, setOverrideReason] = useState('');
   if (!report) {
     return (
       <section
@@ -167,7 +169,20 @@ export function TrafficLightHero({
               'Held in staging (dataset untouched): press Left Arrow to discard & retry, or override.',
             )}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={overrideReason}
+              onChange={(e) => setOverrideReason(e.target.value)}
+              data-testid="review-override-reason"
+              placeholder={pickText(lang, '放行备注（可选，记入审计）', 'Override reason (optional)')}
+              className="px-2.5 py-1.5 rounded-md border text-xs w-48"
+              style={{
+                background: 'var(--bg-panel)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--fg-primary)',
+              }}
+            />
             <button
               type="button"
               data-testid="review-discard-btn"
@@ -183,7 +198,10 @@ export function TrafficLightHero({
               type="button"
               data-testid="review-approve-btn"
               disabled={busy}
-              onClick={onApprovePending}
+              onClick={() => {
+                onApprovePending?.(overrideReason.trim() || undefined);
+                setOverrideReason('');
+              }}
               className="px-3 py-1.5 rounded-md text-xs font-medium border flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               style={{
                 background: 'var(--bg-panel)',
@@ -192,7 +210,7 @@ export function TrafficLightHero({
               }}
             >
               <ShieldCheck className="w-3.5 h-3.5" />
-              {pickText(lang, '强行放行入库', 'Force Approve')}
+              {pickText(lang, '强行放行 (Enter)', 'Force Approve (Enter)')}
             </button>
           </div>
         </div>

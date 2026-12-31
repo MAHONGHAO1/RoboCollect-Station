@@ -14,6 +14,7 @@ import pyarrow.parquet as pq
 from ..qc.checks_vision import sample_video_frames
 from ..qc.types import EpisodeSample
 from .stability import FileStabilityTracker
+from .v3_meta import load_v30_episode_meta
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,7 @@ class EpisodeRef:
     fmt: str
     data_path: Path
     video_paths: dict[str, Path] = field(default_factory=dict)
+    video_time_ranges: dict[str, tuple[float, float]] = field(default_factory=dict)
     task: str = "default_task"
     fps: int = 30
     joint_names: tuple[str, ...] = ()
@@ -139,6 +141,7 @@ def _discover_v30(
 ) -> tuple[list[EpisodeRef], str]:
     info = _read_json(root / "meta" / "info.json")
     fps, robot_type, joint_names, cam_keys = _extract_meta_specs(info)
+    v3_meta = load_v30_episode_meta(root, cam_keys)
     data_files = sorted((root / "data").rglob("*.parquet")) if (root / "data").is_dir() else []
     refs: list[EpisodeRef] = []
     status = "watching"
@@ -159,16 +162,24 @@ def _discover_v30(
             if ep_idx in seen_eps:
                 continue
             seen_eps.add(ep_idx)
-            vids: dict[str, Path] = {}
-            for cam in cam_keys:
-                vp = root / "videos" / cam / chunk / f"{pq_path.stem}.mp4"
-                if vp.is_file():
-                    vids[cam] = vp
+            meta_ep = v3_meta.get(ep_idx)
+            vids: dict[str, Path] = dict(meta_ep.video_paths) if meta_ep else {}
+            if not vids:
+                for cam in cam_keys:
+                    vp = root / "videos" / cam / chunk / f"{pq_path.stem}.mp4"
+                    if vp.is_file():
+                        vids[cam] = vp
             refs.append(
                 EpisodeRef(
-                    episode_index=ep_idx, fmt="lerobot_v30", data_path=pq_path,
-                    video_paths=vids, task="v3_task", fps=fps,
-                    joint_names=joint_names, robot_type=robot_type,
+                    episode_index=ep_idx,
+                    fmt="lerobot_v30",
+                    data_path=pq_path,
+                    video_paths=vids,
+                    video_time_ranges=dict(meta_ep.video_ranges) if meta_ep else {},
+                    task=meta_ep.task if meta_ep else "v3_task",
+                    fps=fps,
+                    joint_names=joint_names,
+                    robot_type=robot_type,
                 )
             )
     return refs, status
@@ -239,7 +250,12 @@ def _load_parquet_episode(ref: EpisodeRef) -> EpisodeSample:
     else:
         ts = ts.astype(np.float64) - float(ts[0])
 
-    frames = {cam: sample_video_frames(vp, max_frames=10) for cam, vp in ref.video_paths.items()}
+    frames: dict[str, list[np.ndarray]] = {}
+    for cam, vp in ref.video_paths.items():
+        win = ref.video_time_ranges.get(cam)
+        frames[cam] = sample_video_frames(
+            vp, max_frames=10, start_s=win[0] if win else None, end_s=win[1] if win else None
+        )
     return EpisodeSample(
         episode_index=ref.episode_index, task=ref.task, fps=ref.fps,
         timestamps_s=ts, state=state, action=action, joint_names=ref.joint_names,

@@ -116,6 +116,11 @@ class EpisodeQCEngine:
                 sample, self.thresholds
             )
             findings.extend(cov_findings)
+        elif not has_hard_fail:
+            cov_delta = 0
+            conflicts, cov_findings = self.coverage.check_conflicts(sample, self.thresholds)
+            findings.extend(cov_findings)
+            cov_snap = self.coverage.snapshot(sample.task, conflicts=conflicts)
         else:
             cov_delta, conflicts = 0, []
             cov_snap = self.coverage.snapshot(sample.task)

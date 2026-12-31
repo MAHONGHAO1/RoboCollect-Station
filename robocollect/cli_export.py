@@ -5,8 +5,23 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
+from typing import Any
 
 from .export import export_dataset_v3
+
+
+def register_export_subparser(sub: Any) -> None:
+    """Register `robocollect export` validated LeRobotDataset v3.0 exporter."""
+    p_exp = sub.add_parser("export", help="Validate and export LeRobotDataset v3.0")
+    p_exp.add_argument("dataset_dir", type=Path)
+    p_exp.add_argument("-o", "--output-dir", type=Path, required=True)
+    p_exp.add_argument("--v3", action="store_true", help="Export standard LeRobotDataset v3.0")
+    p_exp.add_argument("--exclude-red", action="store_true", help="Skip QC red-light episodes")
+    p_exp.add_argument("--exclude-filled", action="store_true", help="Skip frame-filled episodes")
+    p_exp.add_argument("--overwrite", action="store_true")
+    p_exp.add_argument("--json", action="store_true")
+    p_exp.set_defaults(handler=run_export_command)
 
 
 def run_export_command(args: argparse.Namespace) -> int:

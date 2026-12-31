@@ -91,22 +91,31 @@ export function StationWorkstation() {
   useEffect(() => {
     const onKeyDown = (evt: KeyboardEvent) => {
       const tag = (evt.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (snap?.state === 'REVIEW_PENDING' && evt.key === 'ArrowLeft') {
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
+      const st = snap?.state;
+      if (st === 'REVIEW_PENDING' && evt.key === 'ArrowLeft') {
         evt.preventDefault();
         void runAction(() => stationApi.discardPendingReview());
+      } else if (st === 'REVIEW_PENDING' && evt.key === 'Enter') {
+        evt.preventDefault();
+        void runAction(() => stationApi.approvePendingReview('hotkey_enter_override'));
+      } else if (evt.key === ' ') {
+        if (st === 'ARMED') {
+          evt.preventDefault();
+          void runAction(async () => { setHandoff(null); await cockpitApi.startRecording(taskPrompt); });
+        } else if (st === 'RECORDING' || st === 'DEGRADED') {
+          evt.preventDefault();
+          void runAction(() => cockpitApi.stopRecording());
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [snap?.state, runAction]);
+  }, [snap?.state, taskPrompt, runAction]);
 
-  const handleUpdateChaos = useCallback(
-    (patch: Partial<ChaosConfig>) => {
-      void runAction(() => cockpitApi.updateChaos(patch));
-    },
-    [runAction],
-  );
+  const handleUpdateChaos = useCallback((patch: Partial<ChaosConfig>) => {
+    void runAction(() => cockpitApi.updateChaos(patch));
+  }, [runAction]);
 
   if (!snap) {
     return (
@@ -117,27 +126,18 @@ export function StationWorkstation() {
   }
 
   const activeReport = snap.pending_review ?? snap.latest_qc_report ?? null;
+  const jp = snap.joint_preview;
+  const liveUv: [number, number] | null = jp.length >= 2
+    ? [jp[0], jp.slice(1, Math.min(4, jp.length)).reduce((a, b) => a + b, 0) / Math.min(3, jp.length - 1)]
+    : null;
 
   return (
-    <div
-      data-testid="station-workstation"
-      className="h-full flex flex-col overflow-hidden"
-      style={{ background: 'var(--bg-canvas)' }}
-    >
+    <div data-testid="station-workstation" className="h-full flex flex-col overflow-hidden" style={{ background: 'var(--bg-canvas)' }}>
       <TopPreflightBar
-        lang={lang}
-        theme={theme}
-        appVersion={snap.app_version}
-        isStaticDemo={IS_STATIC_DEMO}
-        state={snap.state}
-        adapter={snap.adapter}
-        availableAdapters={snap.available_adapters}
-        preflight={snap.preflight}
-        syncStatus={snap.sync_status}
-        calibration={snap.calibration}
-        gamepadConnected={false}
-        gamepadName=""
-        busy={busy}
+        lang={lang} theme={theme} appVersion={snap.app_version} isStaticDemo={IS_STATIC_DEMO}
+        state={snap.state} adapter={snap.adapter} availableAdapters={snap.available_adapters}
+        preflight={snap.preflight} syncStatus={snap.sync_status} calibration={snap.calibration}
+        gamepadConnected={false} gamepadName="" busy={busy}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         onToggleLang={() => setLang((l) => (l === 'zh' ? 'en' : 'zh'))}
         onSelectAdapter={(adapterId) =>
@@ -217,7 +217,7 @@ export function StationWorkstation() {
             reviewPending={snap.state === 'REVIEW_PENDING'}
             busy={busy}
             onDiscardPending={() => void runAction(() => stationApi.discardPendingReview())}
-            onApprovePending={() => void runAction(() => stationApi.approvePendingReview())}
+            onApprovePending={(reason) => void runAction(() => stationApi.approvePendingReview(reason))}
           />
 
           <CameraWallCard
@@ -234,6 +234,7 @@ export function StationWorkstation() {
             lang={lang}
             coverage={snap.coverage ?? null}
             deskBounds={snap.desk_bounds ?? null}
+            liveUv={liveUv}
             busy={busy}
             onCalibrateCorners={(b: DeskBoundsInput) =>
               void runAction(() => stationApi.calibrateDeskCorners('station', b))

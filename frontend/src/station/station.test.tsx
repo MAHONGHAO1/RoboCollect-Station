@@ -107,17 +107,21 @@ describe('StationWorkstation, WatchWorkstation, stationApi, and Audio Feedback',
     expect(screen.getByTestId('preflight-failure-banner')).toBeInTheDocument();
     expect(screen.getByTestId('traffic-light-hero')).toHaveAttribute('data-light', 'red');
 
+    fireEvent.change(screen.getByTestId('review-override-reason'), { target: { value: 'dark_room_ok' } });
     fireEvent.click(screen.getByTestId('review-approve-btn'));
-    await waitFor(() => expect(approveSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(approveSpy).toHaveBeenCalledWith('dark_room_ok'));
+
+    fireEvent.keyDown(window, { key: 'Enter' });
+    await waitFor(() => expect(approveSpy).toHaveBeenCalledWith('hotkey_enter_override'));
 
     fireEvent.keyDown(window, { key: 'ArrowLeft' });
     await waitFor(() => expect(discardSpy).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByTestId('desk-calibrate-toggle-btn'));
-    fireEvent.change(screen.getByLabelText('back-left'), { target: { value: '-0.5,0.5' } });
-    fireEvent.change(screen.getByLabelText('back-right'), { target: { value: '0.5,0.5' } });
-    fireEvent.change(screen.getByLabelText('front-left'), { target: { value: '-0.5,-0.5' } });
-    fireEvent.change(screen.getByLabelText('front-right'), { target: { value: '0.5,-0.5' } });
+    fireEvent.click(screen.getByTestId('capture-corner-back-left'));
+    fireEvent.click(screen.getByTestId('capture-corner-back-right'));
+    fireEvent.click(screen.getByTestId('capture-corner-front-left'));
+    fireEvent.click(screen.getByTestId('capture-corner-front-right'));
     fireEvent.click(screen.getByTestId('save-desk-corners-btn'));
     await waitFor(() => expect(calSpy).toHaveBeenCalledTimes(1));
 

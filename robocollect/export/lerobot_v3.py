@@ -70,7 +70,16 @@ def _filter_excluded_indices(
                 excluded.add(int(row["episode_index"]))
     if exclude_filled:
         for row in _read_jsonl(src_dir / "meta" / "sync_audit.jsonl"):
-            if int(row.get("filled_frames", 0) or 0) > 0 and "episode_index" in row:
+            if "episode_index" not in row:
+                continue
+            raw_filled = row.get("filled_frames")
+            has_filled = (
+                len(raw_filled) > 0
+                if isinstance(raw_filled, list)
+                else bool(raw_filled and int(raw_filled) > 0)
+            )
+            has_dropped = int(row.get("dropped_frames", 0) or 0) > 0
+            if has_filled or has_dropped:
                 excluded.add(int(row["episode_index"]))
     return excluded
 

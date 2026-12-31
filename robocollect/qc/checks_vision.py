@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
+from typing import Any
 
 import av
 import numpy as np
@@ -16,27 +18,66 @@ def _downsample_rgb(frame: np.ndarray, target_w: int = 160) -> np.ndarray:
     return np.asarray(frame[::step, ::step, :3], dtype=np.uint8)
 
 
-def sample_video_frames(video_path: Path, *, max_frames: int = 10) -> list[np.ndarray]:
-    """Decode up to ``max_frames`` evenly spaced RGB frames quickly via PyAV."""
+def _decode_window_frames(
+    container: Any, stream: Any, *, max_frames: int, start_s: float | None, end_s: float | None
+) -> list[np.ndarray]:
+    if start_s is not None and start_s > 0.5:
+        with contextlib.suppress(Exception):
+            container.seek(int((start_s - 0.5) * av.time_base))
+    fps = float(stream.average_rate or 30.0)
+    span = max(0.1, (end_s - (start_s or 0.0))) if end_s is not None else 2.0
+    stride = max(1, int(round(span * fps)) // max(1, max_frames))
+    kept: list[np.ndarray] = []
+    in_idx = 0
+    for idx, pkt in enumerate(container.decode(video=0)):
+        t = float(pkt.time) if pkt.time is not None else (idx / max(fps, 1.0))
+        if start_s is not None and t < start_s - 1e-3:
+            continue
+        if end_s is not None and t >= end_s - 1e-3:
+            break
+        if in_idx % stride == 0:
+            kept.append(_downsample_rgb(pkt.to_ndarray(format="rgb24")))
+            if len(kept) >= max_frames:
+                break
+        in_idx += 1
+    return kept
+
+
+def _decode_full_frames(container: Any, stream: Any, *, max_frames: int) -> list[np.ndarray]:
+    total = int(stream.frames or 0)
+    stride = max(1, total // max_frames) if total > max_frames else 1
+    frames: list[np.ndarray] = []
+    for idx, pkt_frame in enumerate(container.decode(video=0)):
+        if total > max_frames and idx % stride != 0:
+            continue
+        frames.append(_downsample_rgb(pkt_frame.to_ndarray(format="rgb24")))
+        if len(frames) >= max_frames:
+            break
+    return frames
+
+
+def sample_video_frames(
+    video_path: Path,
+    *,
+    max_frames: int = 10,
+    start_s: float | None = None,
+    end_s: float | None = None,
+) -> list[np.ndarray]:
+    """Decode up to ``max_frames`` evenly spaced RGB frames (optional timestamp window) via PyAV."""
     if not video_path.is_file():
         return []
-    frames: list[np.ndarray] = []
     try:
         with av.open(str(video_path)) as container:
             if not container.streams.video:
                 return []
             stream = container.streams.video[0]
-            total = int(stream.frames or 0)
-            stride = max(1, total // max_frames) if total > max_frames else 1
-            for idx, pkt_frame in enumerate(container.decode(video=0)):
-                if total > max_frames and idx % stride != 0:
-                    continue
-                frames.append(_downsample_rgb(pkt_frame.to_ndarray(format="rgb24")))
-                if len(frames) >= max_frames:
-                    break
+            if start_s is not None or end_s is not None:
+                return _decode_window_frames(
+                    container, stream, max_frames=max_frames, start_s=start_s, end_s=end_s
+                )
+            return _decode_full_frames(container, stream, max_frames=max_frames)
     except Exception:
         return []
-    return frames
 
 
 def _to_luma(rgb: np.ndarray) -> np.ndarray:

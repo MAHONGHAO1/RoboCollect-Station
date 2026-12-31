@@ -6,6 +6,7 @@ import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, HTMLResponse
@@ -41,6 +42,7 @@ def create_app(
     fps: int = 30,
     width: int = 640,
     height: int = 480,
+    adapter_options: dict[str, Any] | None = None,
     ui_mode: str = "station",
     watch_dir: Path | None = None,
     watch_state_dir: Path | None = None,
@@ -67,7 +69,12 @@ def create_app(
     else:
         target_dir = output_dir or (Path.home() / ".cache" / "robocollect" / "session")
         controller = EdgeSessionController(
-            output_dir=target_dir, adapter_id=adapter_id, fps=fps, width=width, height=height,
+            output_dir=target_dir,
+            adapter_id=adapter_id,
+            fps=fps,
+            width=width,
+            height=height,
+            adapter_options=adapter_options,
         )
 
         @asynccontextmanager
