@@ -5,6 +5,7 @@ export type SessionState =
   | 'RECORDING'
   | 'DEGRADED'
   | 'FINALIZING'
+  | 'REVIEW_PENDING'
   | 'QUARANTINED'
   | 'RECOVERING';
 
@@ -214,6 +215,12 @@ export interface SessionSnapshot {
   episodes: EpisodeRow[];
   quarantined_runs: QuarantinedRun[];
   incidents: IncidentEntry[];
+  qc_gate_enabled?: boolean;
+  latest_qc_report?: import('../station/types').EpisodeQCReport | null;
+  pending_review?: import('../station/types').EpisodeQCReport | null;
+  coverage?: import('../station/types').CoverageSnapshot | null;
+  desk_bounds?: import('../station/types').DeskBoundsInput | null;
+  qc_ledger?: import('../station/types').EpisodeQCReport[];
 }
 
 export interface TelemetryWsPacket {

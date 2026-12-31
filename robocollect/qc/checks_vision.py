@@ -1,0 +1,214 @@
+"""Check 2: fast pure-NumPy sampled-frame vision QC (black, frozen, blur, 4x4 occlusion)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import av
+import numpy as np
+
+from .types import CheckFinding, EpisodeSample, QCThresholds
+
+
+def _downsample_rgb(frame: np.ndarray, target_w: int = 160) -> np.ndarray:
+    h, w = frame.shape[:2]
+    step = max(1, w // target_w)
+    return np.asarray(frame[::step, ::step, :3], dtype=np.uint8)
+
+
+def sample_video_frames(video_path: Path, *, max_frames: int = 10) -> list[np.ndarray]:
+    """Decode up to ``max_frames`` evenly spaced RGB frames quickly via PyAV."""
+    if not video_path.is_file():
+        return []
+    frames: list[np.ndarray] = []
+    try:
+        with av.open(str(video_path)) as container:
+            if not container.streams.video:
+                return []
+            stream = container.streams.video[0]
+            total = int(stream.frames or 0)
+            stride = max(1, total // max_frames) if total > max_frames else 1
+            for idx, pkt_frame in enumerate(container.decode(video=0)):
+                if total > max_frames and idx % stride != 0:
+                    continue
+                frames.append(_downsample_rgb(pkt_frame.to_ndarray(format="rgb24")))
+                if len(frames) >= max_frames:
+                    break
+    except Exception:
+        return []
+    return frames
+
+
+def _to_luma(rgb: np.ndarray) -> np.ndarray:
+    arr = np.asarray(rgb, dtype=np.float32)
+    return 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+
+
+def _laplacian_var(luma: np.ndarray) -> float:
+    if luma.shape[0] < 4 or luma.shape[1] < 4:
+        return 0.0
+    lap = (
+        4.0 * luma[1:-1, 1:-1]
+        - luma[:-2, 1:-1]
+        - luma[2:, 1:-1]
+        - luma[1:-1, :-2]
+        - luma[1:-1, 2:]
+    )
+    return float(np.var(lap))
+
+
+def _block_occlusion_ratio(lumas: list[np.ndarray]) -> float:
+    """Detect transient scene-loss occlusion OR persistent >=80% dark-flat lens blockage."""
+    if not lumas:
+        return 0.0
+    h, w = lumas[0].shape
+    bh, bw = max(4, h // 4), max(4, w // 4)
+    ch, cw = bh * 4, bw * 4
+    stds = np.stack([np.std(g[:ch, :cw].reshape(4, bh, 4, bw), axis=(1, 3)) for g in lumas], axis=0)
+    means = np.stack(
+        [np.mean(g[:ch, :cw].reshape(4, bh, 4, bw), axis=(1, 3)) for g in lumas], axis=0
+    )
+
+    # 1) Persistent full/near-full dark lens blockage across the entire clip
+    persistent_dark_flat = (stds < 4.5) & (means < 38.0)
+    persistent_ratio = float(np.mean(np.all(persistent_dark_flat, axis=0)))
+    if persistent_ratio >= 0.80:
+        return persistent_ratio
+
+    # 2) Transient mid-episode occlusion: sudden drop in visible textured blocks vs episode median
+    tex_per_frame = np.sum(stds >= 6.0, axis=(1, 2))
+    baseline_tex = float(np.median(tex_per_frame))
+    if baseline_tex < 4.0:
+        return 0.0
+    worst_drop = max(0.0, baseline_tex - float(np.min(tex_per_frame)))
+    return worst_drop / baseline_tex
+
+
+def _arm_is_moving(sample: EpisodeSample) -> bool:
+    state = np.asarray(sample.state, dtype=np.float64)
+    if state.ndim != 2 or state.shape[0] < 4:
+        return False
+    return float(np.max(np.ptp(state, axis=0))) > 0.03
+
+
+def _check_single_camera(
+    cam_key: str, frames: list[np.ndarray], arm_moving: bool, th: QCThresholds
+) -> list[CheckFinding]:
+    short_cam = cam_key.replace("observation.images.", "")
+    if not frames:
+        return [
+            CheckFinding(
+                rule_id="camera_missing_frames",
+                category="vision",
+                severity="fail",
+                summary_zh=f"相机 {short_cam} 无法读取有效画面帧",
+                summary_en=f"Camera {short_cam} returned no readable frames",
+                metrics={"camera": short_cam},
+            )
+        ]
+
+    lumas = [_to_luma(_downsample_rgb(f)) for f in frames]
+    mean_lumas = [float(np.mean(g)) for g in lumas]
+    min_mean, max_mean = min(mean_lumas), max(mean_lumas)
+    findings: list[CheckFinding] = []
+
+    if min_mean < th.dark_luma_fail:
+        findings.append(
+            CheckFinding(
+                rule_id="black_frame",
+                category="vision",
+                severity="fail",
+                summary_zh=f"相机 {short_cam} 出现黑屏或镜头全遮（亮度 {min_mean:.1f}）",
+                summary_en=f"Camera {short_cam} black/covered frame (luma {min_mean:.1f})",
+                metrics={"camera": short_cam, "min_luma": round(min_mean, 2)},
+            )
+        )
+        return findings
+
+    if max_mean > th.bright_luma_fail:
+        findings.append(
+            CheckFinding(
+                rule_id="overexposed_frame",
+                category="vision",
+                severity="fail",
+                summary_zh=f"相机 {short_cam} 严重过曝白屏（亮度 {max_mean:.1f}）",
+                summary_en=f"Camera {short_cam} severe overexposure (luma {max_mean:.1f})",
+                metrics={"camera": short_cam, "max_luma": round(max_mean, 2)},
+            )
+        )
+        return findings
+
+    if len(lumas) >= 3 and arm_moving:
+        diffs = [float(np.mean(np.abs(lumas[i + 1] - lumas[i]))) for i in range(len(lumas) - 1)]
+        frozen_ratio = sum(1 for d in diffs if d < 0.5) / float(len(diffs))
+        if frozen_ratio >= th.freeze_ratio_fail:
+            findings.append(
+                CheckFinding(
+                    rule_id="frozen_camera",
+                    category="vision",
+                    severity="fail",
+                    summary_zh=f"相机 {short_cam} 画面疑似冻帧（机械臂在动但画面静止）",
+                    summary_en=f"Camera {short_cam} appears frozen while robot moves",
+                    metrics={"camera": short_cam, "frozen_ratio": round(frozen_ratio, 3)},
+                )
+            )
+
+    occ = _block_occlusion_ratio(lumas)
+    if occ >= th.occlusion_block_fail:
+        findings.append(
+            CheckFinding(
+                rule_id="camera_occlusion",
+                category="vision",
+                severity="fail",
+                summary_zh=f"相机 {short_cam} 镜头疑似大面积遮挡（{occ * 100:.0f}% 区域受阻）",
+                summary_en=f"Camera {short_cam} heavy occlusion ({occ * 100:.0f}% blocks)",
+                metrics={"camera": short_cam, "occlusion_ratio": round(occ, 3)},
+            )
+        )
+    elif occ >= th.occlusion_block_warn:
+        findings.append(
+            CheckFinding(
+                rule_id="camera_partial_occlusion",
+                category="vision",
+                severity="warn",
+                summary_zh=f"相机 {short_cam} 边缘存在局部遮挡（{occ * 100:.0f}%）",
+                summary_en=f"Camera {short_cam} partial occlusion ({occ * 100:.0f}%)",
+                metrics={"camera": short_cam, "occlusion_ratio": round(occ, 3)},
+            )
+        )
+
+    med_lap = float(np.median([_laplacian_var(g) for g in lumas]))
+    if med_lap < th.blur_lap_fail:
+        findings.append(
+            CheckFinding(
+                rule_id="camera_blur",
+                category="vision",
+                severity="fail",
+                summary_zh=f"相机 {short_cam} 画面严重失焦模糊（清晰度 {med_lap:.1f}）",
+                summary_en=f"Camera {short_cam} severely blurred (sharpness {med_lap:.1f})",
+                metrics={"camera": short_cam, "laplacian_var": round(med_lap, 2)},
+            )
+        )
+    elif med_lap < th.blur_lap_warn:
+        findings.append(
+            CheckFinding(
+                rule_id="camera_soft_focus",
+                category="vision",
+                severity="warn",
+                summary_zh=f"相机 {short_cam} 画面略偏模糊（清晰度 {med_lap:.1f}）",
+                summary_en=f"Camera {short_cam} soft focus (sharpness {med_lap:.1f})",
+                metrics={"camera": short_cam, "laplacian_var": round(med_lap, 2)},
+            )
+        )
+    return findings
+
+
+def check_vision_quality(sample: EpisodeSample, th: QCThresholds) -> list[CheckFinding]:
+    """Check 2: run fast pure-NumPy visual checks over all sampled cameras."""
+    findings: list[CheckFinding] = []
+    moving = _arm_is_moving(sample)
+    keys = sample.camera_keys or tuple(sample.sampled_frames.keys())
+    for cam_key in keys:
+        frames = sample.sampled_frames.get(cam_key, [])
+        findings.extend(_check_single_camera(cam_key, frames, moving, th))
+    return findings

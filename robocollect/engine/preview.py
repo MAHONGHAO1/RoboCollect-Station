@@ -6,7 +6,16 @@ import io
 
 from PIL import Image
 
-from ..adapters.protocol import CapturedStep
+from ..adapters.protocol import CapturedStep, HardwareAdapter
+
+
+def advance_idle_preview(
+    adapter: HardwareAdapter, tick: int, fps: int
+) -> tuple[int, CapturedStep]:
+    """Advance one lightweight preview tick while session is IDLE or ARMED."""
+    next_tick = tick + 1
+    step = adapter.read_step(next_tick, next_tick / float(max(1, fps)))
+    return next_tick, step
 
 
 def encode_preview_jpegs(

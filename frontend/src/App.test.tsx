@@ -1,11 +1,23 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
-import { StaticEdgeSimulator } from './demo/StaticEdgeSimulator';
 import { cockpitApi } from './cockpit/api';
+import { StaticEdgeSimulator } from './demo/StaticEdgeSimulator';
+import { stationApi } from './station/watchApi';
 
 describe('RoboCollect Edge Cockpit UI', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('walks through preflight, recording, teleop, chaos C1-C6, recovery, and RoboData handoff', async () => {
+    vi.spyOn(stationApi, 'getHealth').mockResolvedValue({
+      status: 'ok',
+      version: '0.4.1',
+      ui_mode: 'demo',
+      state: 'IDLE',
+      scope: 'loopback',
+    });
     const sim = new StaticEdgeSimulator();
     vi.spyOn(cockpitApi, 'getState').mockImplementation(async () => sim.snapshot());
     const cfgSpy = vi.spyOn(cockpitApi, 'updateConfig').mockImplementation(async (patch) => {
@@ -169,6 +181,13 @@ describe('RoboCollect Edge Cockpit UI', () => {
   });
 
   it('switches MuJoCo environment via sim-env-select when env_options are present', async () => {
+    vi.spyOn(stationApi, 'getHealth').mockResolvedValue({
+      status: 'ok',
+      version: '0.4.1',
+      ui_mode: 'demo',
+      state: 'IDLE',
+      scope: 'loopback',
+    });
     const sim = new StaticEdgeSimulator();
     const base = sim.snapshot();
     base.adapter = {

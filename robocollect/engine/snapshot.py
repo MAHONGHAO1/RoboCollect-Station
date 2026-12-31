@@ -12,6 +12,7 @@ from ..sinks.registry import list_sinks
 from ..version import APP_VERSION
 from .config import SessionConfig
 from .recovery import list_quarantined_runs
+from .review_gate import ReviewGateManager
 from .state_machine import SessionStateMachine
 from .telemetry import TelemetryHub
 
@@ -29,6 +30,7 @@ def build_session_snapshot(
     active_episode_index: int | None,
     incidents: list[dict[str, Any]],
     last_receipt: dict[str, Any] | None,
+    review_gate: ReviewGateManager | None = None,
 ) -> dict[str, Any]:
     """Assemble pure read-only JSON snapshot for GET /api/state and WebSocket telemetry."""
     pf = sm.preflight.to_dict() if sm.preflight else None
@@ -64,4 +66,5 @@ def build_session_snapshot(
         "incidents": incidents,
         "transitions": sm.history(limit=25),
         "last_receipt": last_receipt,
+        **(review_gate.state_dict(cfg.task_prompt) if review_gate is not None else {}),
     }

@@ -139,6 +139,10 @@ def _finalize_and_commit(
     filler: GapFiller,
     drained: _DrainResult,
     proc: psutil.Process,
+    *,
+    frame_queue: Any = None,
+    status_queue: Any = None,
+    defer_commit: bool = False,
 ) -> dict[str, Any]:
     decision = filler.on_eof(drained.captured)
     frames_written = filler.rows
@@ -158,12 +162,39 @@ def _finalize_and_commit(
     )
     payload = staged.finalize_staging()
     payload["sidecars"] = _episode_sidecars(drained.sidecars, decision)
+    rss_mb = round(proc.memory_info().rss / (1024 * 1024), 2)
+    if defer_commit and frame_queue is not None and status_queue is not None:
+        write_wal(
+            Path(job.staging_dir),
+            {**wal_base, "status": "staged", "frames_written": frames_written},
+        )
+        status_queue.put(
+            {
+                "type": "staged",
+                "ok": True,
+                "deferred": True,
+                "frames_written": frames_written,
+                "rss_mb": rss_mb,
+                "payload": payload,
+                "wal_base": wal_base,
+                "drop_summary": decision.summary(),
+            }
+        )
+        cmd = frame_queue.get()
+        if not cmd or cmd[0] != "commit":
+            return {
+                "type": "done",
+                "ok": True,
+                "deferred": True,
+                "frames_written": frames_written,
+                "rss_mb": rss_mb,
+            }
     receipt = _commit(sink, job, payload, wal_base)
     return {
         "type": "done",
         "ok": True,
         "frames_written": frames_written,
-        "rss_mb": round(proc.memory_info().rss / (1024 * 1024), 2),
+        "rss_mb": rss_mb,
         "receipt": {**receipt, **decision.summary()},
     }
 
@@ -186,6 +217,7 @@ def writer_process_main(
     policy: DropPolicy,
     frame_queue: Any,
     status_queue: Any,
+    defer_commit: bool = False,
 ) -> None:
     """Isolated spawn entrypoint decoupled from concrete dataset formats."""
     staging_dir = Path(job.staging_dir)
@@ -209,7 +241,12 @@ def writer_process_main(
     status_queue.put({"type": "ready", "pid": os.getpid()})
     try:
         drained = _drain_frames(frame_queue, status_queue, filler, proc, initial_delay_ms)
-        status_queue.put(_finalize_and_commit(sink, staged, job, filler, drained, proc))
+        status_queue.put(
+            _finalize_and_commit(
+                sink, staged, job, filler, drained, proc,
+                frame_queue=frame_queue, status_queue=status_queue, defer_commit=defer_commit,
+            )
+        )
     except Exception as exc:
         staged.close()
         status_queue.put(

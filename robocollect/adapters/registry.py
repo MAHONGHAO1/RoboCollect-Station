@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from .lerobot_robot import LeRobotHardwareAdapter
 from .protocol import AdapterInfo, HardwareAdapter
 from .synthetic import SyntheticRigAdapter
 from .webcam import WebcamAdapter
@@ -142,6 +143,21 @@ class AdapterRegistry:
             lambda fps, w, h: WebcamAdapter(fps=fps, width=w, height=h).info(),
         )
         self.register("gymnasium_sim", _sim_factory, _sim_descriptor)
+        self.register(
+            "lerobot_robot",
+            lambda *, fps=30, width=640, height=480, options=None: LeRobotHardwareAdapter(
+                robot_type=str((options or {}).get("robot_type", "so101_follower")),
+                fps=fps,
+                width=width,
+                height=height,
+                cameras=(options or {}).get("cameras"),
+                robot=(options or {}).get("robot"),
+                teleop=(options or {}).get("teleop"),
+                robot_config=(options or {}).get("robot_config"),
+                teleop_config=(options or {}).get("teleop_config"),
+            ),
+            lambda fps, w, h: LeRobotHardwareAdapter(fps=fps, width=w, height=h).info(),
+        )
 
     def _discover_entry_points(self) -> None:
         if self._entry_points_loaded:

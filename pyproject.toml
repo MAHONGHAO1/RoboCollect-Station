@@ -96,7 +96,7 @@ check_untyped_defs = true
 no_implicit_optional = true
 
 [[tool.mypy.overrides]]
-module = ["av", "av.*", "cv2", "gymnasium", "gymnasium.*", "mujoco", "pyarrow", "pyarrow.*"]
+module = ["av", "av.*", "cv2", "gymnasium", "gymnasium.*", "h5py", "lerobot", "lerobot.*", "mujoco", "pyarrow", "pyarrow.*"]
 ignore_missing_imports = true
 
 [project.scripts]

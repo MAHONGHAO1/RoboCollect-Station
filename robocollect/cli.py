@@ -15,6 +15,8 @@ from pathlib import Path
 
 from .adapters.registry import list_adapters, sim_extra_installed
 from .bench import format_benchmark_summary, run_steady_state_benchmark
+from .cli_export import run_export_command
+from .cli_watch import run_watch_command
 from .engine.session import EdgeSessionController
 from .faults.verify import verify_chaos_suite
 from .sinks.registry import list_sinks
@@ -168,7 +170,10 @@ def _cmd_serve(args: argparse.Namespace) -> int:
                 port = candidate
                 break
 
-    app = create_app(output_dir=args.output_dir, adapter_id=args.adapter, fps=int(args.fps))
+    mode = "demo" if args.demo else "station"
+    app = create_app(
+        output_dir=args.output_dir, adapter_id=args.adapter, fps=int(args.fps), ui_mode=mode
+    )
     url = f"http://{host}:{port}"
     print(f"RoboCollect Station v{APP_VERSION} running at {url}")
     if not args.no_browser:
@@ -234,7 +239,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_srv.add_argument("--host", default="127.0.0.1")
     p_srv.add_argument("--port", type=int, default=DEFAULT_PORT)
     p_srv.add_argument("--no-browser", action="store_true")
+    p_srv.add_argument("--demo", action="store_true", help="Launch legacy 3D sandbox demo cockpit")
     p_srv.set_defaults(handler=_cmd_serve)
+
+    p_watch = sub.add_parser("watch", help="Zero-intrusion read-only companion QC monitor")
+    p_watch.add_argument("watch_dir", type=Path)
+    p_watch.add_argument("--state-dir", type=Path, default=None)
+    p_watch.add_argument("--stable-ms", type=float, default=400.0)
+    p_watch.add_argument("--host", default="127.0.0.1")
+    p_watch.add_argument("--port", type=int, default=DEFAULT_PORT)
+    p_watch.add_argument("--headless", action="store_true")
+    p_watch.add_argument("--once", action="store_true")
+    p_watch.add_argument("--json", action="store_true")
+    p_watch.add_argument("--no-browser", action="store_true")
+    p_watch.set_defaults(handler=run_watch_command)
+
+    p_exp = sub.add_parser("export", help="Validate and export LeRobotDataset v3.0")
+    p_exp.add_argument("dataset_dir", type=Path)
+    p_exp.add_argument("-o", "--output-dir", type=Path, required=True)
+    p_exp.add_argument("--v3", action="store_true", help="Export standard LeRobotDataset v3.0")
+    p_exp.add_argument("--exclude-red", action="store_true", help="Skip QC red-light episodes")
+    p_exp.add_argument("--exclude-filled", action="store_true", help="Skip frame-filled episodes")
+    p_exp.add_argument("--overwrite", action="store_true")
+    p_exp.add_argument("--json", action="store_true")
+    p_exp.set_defaults(handler=run_export_command)
 
     p_mcp = sub.add_parser("mcp", help="Run RoboCollect Station MCP server over stdio")
     p_mcp.add_argument(

@@ -10,6 +10,10 @@ test('zero-mock live FastAPI cockpit end-to-end flow', async ({ page }) => {
 
   await page.setViewportSize({ width: 1440, height: 920 });
   await page.goto('/');
+  await expect(page.getByTestId('station-workstation')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('viewport-3d')).toHaveCount(0);
+  await expect(page.getByTestId('traffic-light-hero')).toBeVisible();
+  await expect(page.getByTestId('coverage-heatmap-card')).toBeVisible();
   await expect(page.getByTestId('session-state-badge')).toHaveText('IDLE');
   await expect(page.getByTestId('start-recording-btn')).toBeDisabled();
 
