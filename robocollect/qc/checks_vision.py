@@ -184,7 +184,7 @@ def _check_single_camera(
         frozen_pairs = sum(
             1
             for diff in pair_diffs
-            if float(np.mean(diff)) < 0.18 and float(np.percentile(diff, 99.5)) < 4.0
+            if float(np.mean(diff)) < 0.18 and float(np.max(diff)) < 4.0
         )
         frozen_ratio = frozen_pairs / float(len(pair_diffs))
         if frozen_ratio >= th.freeze_ratio_fail:
