@@ -136,11 +136,18 @@ def check_sync_and_drops(sample: EpisodeSample, th: QCThresholds) -> list[CheckF
     return findings
 
 
-def _detect_spike_channels(mat: np.ndarray, dims: list[int], th: QCThresholds) -> tuple[int, float]:
+def _detect_spike_channels(
+    mat: np.ndarray, dims: list[int], th: QCThresholds
+) -> tuple[int, float, bool]:
+    """Detect single-step sensor spikes with automatic degree-vs-radian unit detection."""
+    arm = mat[:, dims]
+    in_degrees = arm.size > 0 and float(np.max(np.abs(arm))) > 6.5
+    scale = float(np.pi / 180.0) if in_degrees else 1.0
     worst_dim = -1
-    worst_jump = 0.0
+    worst_jump_rad = 0.0
+    worst_jump_raw = 0.0
     for d in dims:
-        col = mat[:, d]
+        col = mat[:, d] * scale
         diffs = np.abs(np.diff(col))
         if diffs.size < 4:
             continue
@@ -149,10 +156,11 @@ def _detect_spike_channels(mat: np.ndarray, dims: list[int], th: QCThresholds) -
         sigma = max(1.4826 * mad, 1e-4)
         limit = max(med + th.spike_mad_k * sigma, th.spike_min_abs)
         peak = float(np.max(diffs))
-        if peak > limit and peak > worst_jump:
+        if peak > limit and peak > worst_jump_rad:
             worst_dim = d
-            worst_jump = peak
-    return worst_dim, worst_jump
+            worst_jump_rad = peak
+            worst_jump_raw = peak / scale
+    return worst_dim, worst_jump_raw, in_degrees
 
 
 def check_signal_health(sample: EpisodeSample, th: QCThresholds) -> list[CheckFinding]:
@@ -178,25 +186,31 @@ def check_signal_health(sample: EpisodeSample, th: QCThresholds) -> list[CheckFi
         return findings
 
     arm_dims = _non_gripper_dims(state.shape[1], sample.joint_names)
-    worst_dim, worst_jump = _detect_spike_channels(state, arm_dims, th)
+    worst_dim, worst_jump, in_degrees = _detect_spike_channels(state, arm_dims, th)
     if worst_dim >= 0:
         name = (
             sample.joint_names[worst_dim]
             if worst_dim < len(sample.joint_names)
             else f"j{worst_dim}"
         )
+        unit = "°" if in_degrees else " rad"
         findings.append(
             CheckFinding(
                 rule_id="sensor_spike",
                 category="signal",
                 severity="fail",
-                summary_zh=f"关节 {name} 出现传感器飞点跳变（单步 {worst_jump:.2f}）",
-                summary_en=f"Sensor spike on {name} (jump {worst_jump:.2f})",
-                metrics={"channel": name, "max_jump": round(worst_jump, 4)},
+                summary_zh=f"关节 {name} 出现传感器飞点跳变（单步 {worst_jump:.2f}{unit}）",
+                summary_en=f"Sensor spike on {name} (jump {worst_jump:.2f}{unit})",
+                metrics={
+                    "channel": name,
+                    "max_jump": round(worst_jump, 4),
+                    "unit": "deg" if in_degrees else "rad",
+                },
             )
         )
 
-    arm_span = np.ptp(state[:, arm_dims], axis=0)
+    arm_scale = float(np.pi / 180.0) if in_degrees else 1.0
+    arm_span = np.ptp(state[:, arm_dims] * arm_scale, axis=0)
     if float(np.max(arm_span)) < th.stall_range_eps:
         findings.append(
             CheckFinding(

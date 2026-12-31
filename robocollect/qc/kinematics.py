@@ -109,7 +109,10 @@ def _try_builtin_fk(sample: EpisodeSample, state: np.ndarray) -> np.ndarray | No
     d = state.shape[1]
 
     is_so = any(k in rt for k in ("so100", "so101", "so_arm", "so-100", "so-101")) or (
-        d >= 5 and "shoulder_pan" in names and "shoulder_lift" in names and "elbow_flex" in names
+        d >= 5
+        and any("shoulder_pan" in n for n in names)
+        and any("shoulder_lift" in n for n in names)
+        and any("elbow_flex" in n for n in names)
     )
     if is_so and d >= 3:
         q = _normalize_angles_rad(state[:, :3])

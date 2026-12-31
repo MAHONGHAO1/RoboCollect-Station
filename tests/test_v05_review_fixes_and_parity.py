@@ -22,6 +22,7 @@ from robocollect.cli_shift import parse_adapter_options
 from robocollect.engine.session import EdgeSessionController
 from robocollect.export import export_dataset_v3
 from robocollect.qc.coverage import CoverageTracker
+from robocollect.qc.runner import EpisodeQCEngine
 from robocollect.qc.types import EpisodeSample, QCThresholds
 from robocollect.verify import verify_dataset
 from robocollect.watch import CompanionWatchController
@@ -312,3 +313,66 @@ def test_cli_shift_and_robodata_rule_parity(tmp_path: Path) -> None:
             check=False,
         )
         assert proc.returncode == 0, f"RoboData rejected clean green dataset: {proc.stdout}\n{proc.stderr}"
+
+
+def test_real_so100_degree_units_and_pick_place_return_have_zero_false_positives(
+    tmp_path: Path,
+) -> None:
+    """Real-world calibration: degree-unit SO-100 motion & pick-and-place return trips stay GREEN."""
+    engine = EpisodeQCEngine(state_dir=tmp_path / "so100_deg_state")
+    names = (
+        "main_shoulder_pan",
+        "main_shoulder_lift",
+        "main_elbow_flex",
+        "main_wrist_flex",
+        "main_wrist_roll",
+        "main_gripper",
+    )
+    n = 90
+    t = np.arange(n, dtype=np.float64) / 30.0
+    # Smooth degree-unit pick-and-place (outbound 0->0.5, return 0.5->1.0) with ~6 deg/step velocity
+    arc = np.sin(np.pi * np.linspace(0.0, 1.0, n))
+    for ep in range(6):
+        offset = (ep - 2.5) * 4.0
+        st = np.column_stack(
+            [
+                10.0 + offset + 55.0 * arc,
+                130.0 + 40.0 * arc,
+                120.0 + 35.0 * arc,
+                10.0 + 50.0 * arc,
+                -5.0 + 70.0 * arc,
+                np.where(np.linspace(0.0, 1.0, n) > 0.45, 22.0, 2.0),
+            ]
+        ).astype(np.float32)
+        sample = EpisodeSample(
+            episode_index=ep,
+            task="pick_candy",
+            fps=30,
+            timestamps_s=t,
+            state=st,
+            action=st.copy(),
+            joint_names=names,
+            robot_type="so100",
+        )
+        rep, cov = engine.evaluate(sample)
+        assert rep.light == "green", f"ep#{ep} false alert: {rep.to_dict()}"
+        assert cov.mode == "builtin_fk"
+
+    # Real degree-unit encoder glitch (+55 deg in 1 step) MUST still trigger RED sensor_spike
+    glitch_st = st.copy()
+    glitch_st[30, 4] += 55.0
+    bad_rep, _ = engine.evaluate(
+        EpisodeSample(
+            episode_index=99,
+            task="pick_candy",
+            fps=30,
+            timestamps_s=t,
+            state=glitch_st,
+            action=glitch_st.copy(),
+            joint_names=names,
+            robot_type="so100",
+        ),
+        update_coverage=False,
+    )
+    assert bad_rep.light == "red"
+    assert any(f.rule_id == "sensor_spike" for f in bad_rep.findings)

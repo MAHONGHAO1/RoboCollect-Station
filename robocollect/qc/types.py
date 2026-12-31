@@ -37,8 +37,9 @@ class QCThresholds:
     blur_lap_warn: float = 12.0
     occlusion_block_fail: float = 0.45
     occlusion_block_warn: float = 0.35
-    conflict_cos_thresh: float = -0.55
-    conflict_state_dist: float = 0.65
+    conflict_cos_thresh: float = -0.60
+    conflict_state_dist: float = 0.45
+    conflict_phase_window: float = 0.42
     conflict_min_hits: int = 3
 
 

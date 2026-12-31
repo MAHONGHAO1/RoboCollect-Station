@@ -47,22 +47,33 @@ def detect_conflicts(
     all_s = np.vstack([new_s] + [h[1] for h in comparable])
     s_std = np.maximum(np.std(all_s, axis=0), 1e-3)
     new_sn = new_s / s_std
-    new_vn = new_v / np.maximum(np.linalg.norm(new_v, axis=1, keepdims=True), 1e-5)
     new_mag = np.linalg.norm(new_v, axis=1)
+    new_vref = max(float(np.percentile(new_mag, 75)), 1e-4)
+    new_vn = new_v / np.maximum(new_mag[:, None], 1e-5)
+    new_prog = np.linspace(0.0, 1.0, new_s.shape[0])
 
     conflicts: list[int] = []
     for prev_idx, prev_s, prev_v in comparable:
         if prev_s.shape[0] < 3:
             continue
         prev_sn = prev_s / s_std
-        prev_vn = prev_v / np.maximum(np.linalg.norm(prev_v, axis=1, keepdims=True), 1e-5)
         prev_mag = np.linalg.norm(prev_v, axis=1)
+        prev_vref = max(float(np.percentile(prev_mag, 75)), 1e-4)
+        prev_vn = prev_v / np.maximum(prev_mag[:, None], 1e-5)
+        prev_prog = np.linspace(0.0, 1.0, prev_s.shape[0])
         diff_sn = new_sn[:, None, :] - prev_sn[None, :, :]
         dists = np.linalg.norm(diff_sn, axis=2) / np.sqrt(float(dim))
         cos_mat = new_vn @ prev_vn.T
-        moving = (new_mag[:, None] > 0.02) & (prev_mag[None, :] > 0.02)
-        opposing = (dists < th.conflict_state_dist) & (cos_mat < th.conflict_cos_thresh) & moving
-        if int(np.sum(opposing)) >= th.conflict_min_hits:
+        phase_diff = np.abs(new_prog[:, None] - prev_prog[None, :])
+        moving = (new_mag[:, None] > 0.25 * new_vref) & (prev_mag[None, :] > 0.25 * prev_vref)
+        opposing = (
+            (dists < th.conflict_state_dist)
+            & (cos_mat < th.conflict_cos_thresh)
+            & (phase_diff <= th.conflict_phase_window)
+            & moving
+        )
+        distinct_hits = int(np.sum(np.any(opposing, axis=1)))
+        if distinct_hits >= th.conflict_min_hits:
             conflicts.append(prev_idx)
     return conflicts
 

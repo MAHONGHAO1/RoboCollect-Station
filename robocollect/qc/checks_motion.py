@@ -85,7 +85,9 @@ def _check_idle_and_hesitation(
     if span >= 8:
         mid_v = speed[first_i : last_i + 1]
         mid_g = grip_speed[first_i : last_i + 1] if grip_speed.size == n else np.zeros(span)
-        paused = (mid_v < 0.08 * v_ref) & (mid_g < 0.02)
+        g_ref = float(np.percentile(grip_speed, 90)) if grip_speed.size > 0 else 0.0
+        g_thresh = max(0.02, 0.15 * g_ref)
+        paused = (mid_v < 0.08 * v_ref) & (mid_g < g_thresh)
         hes_ratio = float(np.mean(paused))
         if hes_ratio >= th.mid_hesitation_fail:
             findings.append(
