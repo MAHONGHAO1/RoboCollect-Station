@@ -11,16 +11,14 @@
 [![Sister Project](https://img.shields.io/badge/Downstream-RoboData%20Workbench-059669.svg)](https://github.com/MAHONGHAO1/RoboData-Workbench)
 [![在线交互沙盒](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages%203D-0ea5e9.svg)](https://mahonghao1.github.io/RoboCollect-Station/)
 
-RoboCollect Station 是面向具身智能边缘数采的开源控制面 `v0.4.1`，与下游 **[RoboData Workbench](https://github.com/MAHONGHAO1/RoboData-Workbench)** 共享暗黑工作站视觉体系，组成「多流时间同步与手眼标定 → 边缘稳态落盘 LeRobot v2.1 → 只读质检、3D 复核、3×3 预标注与 LeRobot v3.0 导出」完整链路。
+RoboCollect Station 是面向具身智能**真机边缘数采**的防崩溃工位控制面（已发布 `v0.4.1`，`main` 已合入 `v0.5` 可靠性底座），与下游 **[RoboData Workbench](https://github.com/MAHONGHAO1/RoboData-Workbench)** 共享暗黑工作站视觉体系，组成「录前体检与手眼标定 → 边缘防崩溃落盘与现场质检 → 跨源清洗修复、3×3 预标注与 LeRobot v3.0 导出」完整链路。
 
-没有真机也能在本地跑通全流程：内置 DeepMind `mujoco_menagerie` 三款机械臂 Franka Emika Panda、SO-ARM100 与 ALOHA 2 双臂，搭配 Three.js 3D 数字孪生、实时 IK 拖拽与 WebGamepad 手柄遥操。
-
-> **控制边界**：高频遥操与实时采集全程运行在本地确定性状态机中（手柄 / 快捷键 / 独立写盘子进程），绝不把大模型放进实时伺服控制环；内置 MCP Server 仅服务于低频运维编排——盘前巡检、无人值守混沌回归与仿真联调，以及盘后自动交接给 RoboData 做质检与导出。
+> **定位与边界（战略收敛）**：本项目全力聚焦**真机防崩溃采集与采集现场实时质检**，不与 Isaac Lab / RoboTwin 等平台竞争仿真数据生成。内置的三款 DeepMind `mujoco_menagerie` 机械臂（Franka Emika Panda、SO-ARM100、ALOHA 2 双臂）与 Three.js 3D 视口**仅作为零硬件体验沙盒与 CI 自动化回归测试桩**（功能冻结）。高频遥操与实时采集全程运行在本地确定性状态机中，绝不把大模型放进实时伺服控制环；内置 MCP Server 仅服务于低频运维编排（盘前巡检、混沌回归与盘后交接）。
 
 ![RoboCollect Station 实机全链路演示](docs/assets/robocollect-cockpit-demo.gif)
 *14 秒录屏：Franka Emika Panda 双摄加载与 8 项班前体检 → 落盘 LeRobot v2.1 及标定同步副文件 → 调用 `RoboData` 质检通过 → 切换 14-DOF ALOHA 2 双臂三摄 → 注入 C3 写盘强杀进入 `QUARANTINED` → 一键隔离恢复，已提交剧集保持完好。*
 
-> **`v0.4.1` 亮点**：软对齐双阈值时间同步引擎，逐帧写入 `meta/sync_audit.jsonl`；Eye-to-Hand 与 Eye-in-Hand `AX=XB` 空间标定及虚拟 ChArUco 自检；8 项班前体检支持 `HTTP 409` 硬门禁；3D 视口渲染相机视锥体。
+> **最新 `main` 可靠性底座升级**：新增 `robocollect verify` 数据集不变量校验器；分级丢帧补位与超限自动隔离，消除慢盘背压下时间戳与视频帧错位；六阶段 `fsync` + WAL 两阶段防崩溃提交、幂等前滚恢复、启动孤儿清扫与增量 `sha256sums.json`；叠加 `v0.4.1` 多流软同步 `meta/sync_audit.jsonl`、Eye-to-Hand/Eye-in-Hand `AX=XB` 标定与 8 项体检 `HTTP 409` 硬门禁。
 
 ```bash
 # 零硬件体验驾驶舱
@@ -172,9 +170,13 @@ robocollect record --adapter mujoco_arm --env-id franka_panda --duration 3 --out
 
 ---
 
-## 六、适用场景
+## 六、适用场景与收敛路线图
 
-适合需要在单机工位上连续录几百条遥操轨迹、关注边缘节点稳定性和崩溃恢复的个人与小团队；下游质检、修复、预标注与 LeRobot v3.0 导出交给 **[RoboData Workbench](https://github.com/MAHONGHAO1/RoboData-Workbench)**。硬件触发同步可通过 `robocollect.adapters` 插件层接入。
+适合需要在单机工位上连续录几百条真机遥操轨迹、关注断电防崩溃与现场数据质量的个人和中小团队；跨源清洗、物理修复、队列精选、预标注与多天合包交给姐妹项目 **[RoboData Workbench](https://github.com/MAHONGHAO1/RoboData-Workbench)**。
+
+- **`v0.5` 真机防崩溃基线（底座已合入 `main`）**：已完成不变量校验 `robocollect verify`、分级丢帧隔离与六阶段防崩溃原子提交；后续补齐 LeRobot 通用真机适配器（复用 SO-100/101 等社区驱动）、脚踏/热键连录与一键稳态导出 `LeRobot v3.0`。
+- **`v0.6` 采集现场质量闭环（核心差异化）**：前移 `RoboData` 纯 CPU 毫秒级质检核到工位（每条录完 1 秒红绿灯拦截与语音提示）、8×8 工作空间覆盖率实时导航与动作冲突预警，以及无需替换原有硬件脚本的**零侵入目录监工伴侣模式**。
+- **明确冻结项**：内置 MuJoCo 仿真与 3D 视口仅作零硬件沙盒与 CI 回归桩，不再扩张仿真采集功能；MCP 维持低频运维边界。
 
 ## 开源协议
 

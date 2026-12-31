@@ -100,7 +100,7 @@ def run_capture_loop(
                 sync_mode=step.sync_mode,
                 per_stream_offset_ms=step.per_stream_offset_ms,
             )
-        writer.submit_frame(step.timestamp_s, step.state, step.action, step.images)
+        writer.submit_frame(step_idx, step.timestamp_s, step.state, step.action, step.images)
         step_idx += 1
 
         step_ms = (time.perf_counter() - tick_start) * 1000.0

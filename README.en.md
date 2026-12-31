@@ -11,16 +11,14 @@
 [![Sister Project](https://img.shields.io/badge/Downstream-RoboData%20Workbench-059669.svg)](https://github.com/MAHONGHAO1/RoboData-Workbench)
 [![Interactive Sandbox](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages%203D-0ea5e9.svg)](https://mahonghao1.github.io/RoboCollect-Station/)
 
-RoboCollect Station `v0.4.1` is an open-source edge data collection control plane that pairs with **[RoboData Workbench](https://github.com/MAHONGHAO1/RoboData-Workbench)** in one pipeline: multi-stream time sync and hand-eye calibration → reliable `LeRobot v2.1` recording → read-only QC, 3×3 VLM pre-annotation, and `LeRobot v3.0` export.
+RoboCollect Station is a crash-proof edge capture control plane for **real-robot embodied data collection** (released `v0.4.1`, with the `v0.5` reliability core merged on `main`). Paired with **[RoboData Workbench](https://github.com/MAHONGHAO1/RoboData-Workbench)**, it forms one continuous pipeline: pre-shift checks & calibration → crash-safe edge recording & capture-time QC → cross-source curation, 3×3 VLM pre-annotation, and `LeRobot v3.0` export.
 
-Test the full workflow without physical hardware using three DeepMind `mujoco_menagerie` arms — Franka Emika Panda, SO-ARM100, and ALOHA 2 bimanual — with a live Three.js 3D twin, draggable IK target orb, and WebGamepad teleoperation.
-
-> **Control boundary**: Real-time teleoperation and episode capture run strictly inside the local deterministic state machine (gamepad / hotkeys / isolated writer subprocess) — LLMs never enter the real-time servo loop. The optional MCP server is scoped to low-frequency ops: pre-shift health checks, unattended chaos drills, simulation batch runs, and post-shift handoff to RoboData for QC and export.
+> **Scope & control boundary**: Development is focused strictly on **crash-proof real-robot capture and capture-time quality loops** — not competing with Isaac Lab or RoboTwin on simulation data generation. The built-in DeepMind `mujoco_menagerie` arms (Franka Emika Panda, SO-ARM100, ALOHA 2) and Three.js 3D twin are **frozen as a zero-hardware demo sandbox and CI regression harness**. Real-time capture runs inside the local deterministic state machine; LLMs never enter the servo loop, and the optional MCP server stays scoped to low-frequency ops.
 
 ![RoboCollect Station live demo](docs/assets/robocollect-cockpit-demo.gif)
 *14-second capture: Franka Emika Panda dual-cam load and 8-point preflight → `LeRobot v2.1` recording with calibration and sync sidecars → live `RoboData` check green → hot-switch to 14-DOF ALOHA 2 bimanual → inject C3 `SIGKILL` into `QUARANTINED` → 1-click recovery keeping committed episodes intact.*
 
-> **Highlights in `v0.4.1`**: dual-threshold soft-alignment time sync logged to `meta/sync_audit.jsonl`; Eye-to-Hand and Eye-in-Hand `AX=XB` calibration with virtual ChArUco verification; 8-point preflight with `HTTP 409` gating; live 3D camera frustums.
+> **Latest on `main` (reliability core)**: added `robocollect verify` dataset invariant checker; tiered frame-drop fill/quarantine keeping timestamps and video aligned under slow-disk backpressure; six-phase `fsync` + WAL two-phase commit, idempotent roll-forward recovery, startup orphan sweep, and incremental `sha256sums.json` — building on `v0.4.1` soft-alignment time sync (`meta/sync_audit.jsonl`), `AX=XB` hand-eye calibration, and 8-point `HTTP 409` preflight gating.
 
 ```bash
 # Zero-hardware cockpit demo
@@ -152,9 +150,13 @@ Verified over real `stdio`: `robocollect mcp` recorded 36 dual-cam `franka_panda
 
 ---
 
-## 6. Where it fits
+## 6. Where it fits & Roadmap
 
-Built for individuals and small teams capturing hundreds of teleop episodes per shift on single edge stations. Curation, lag alignment, 3×3 VLM pre-annotation, and `LeRobot v3.0` export are handled by **[RoboData Workbench](https://github.com/MAHONGHAO1/RoboData-Workbench)**. Hardware-triggered sync integrates through `robocollect.adapters`.
+Built for individuals and small teams capturing hundreds of real-robot teleop episodes per shift who care about crash safety and data quality at capture time. Post-collection curation, lag alignment, cohort selection, 3×3 VLM pre-annotation, and multi-day merges are handled by **[RoboData Workbench](https://github.com/MAHONGHAO1/RoboData-Workbench)**.
+
+- **`v0.5` Real-robot reliability baseline (core merged on `main`)**: dataset invariant checker (`robocollect verify`), tiered frame-drop isolation, and six-phase crash-safe atomic commit are in place; next up are the thin LeRobot hardware adapter (reusing SO-100/101 community drivers), foot-pedal/hotkey loop capture, and validated `export --v3`.
+- **`v0.6` Quality-at-Capture loop**: bring `RoboData`'s pure-CPU millisecond QC checks onto the station for 1-second post-episode traffic-light feedback, live 8×8 workspace coverage guidance with action-conflict alerts, and a non-intrusive directory **Companion Watch Mode** that works alongside existing ROS 2 / LeRobot / UMI recording scripts.
+- **Frozen scope**: built-in MuJoCo simulation and 3D viewport stay strictly as zero-hardware demo/CI test harnesses; MCP remains low-frequency ops only.
 
 ## License
 

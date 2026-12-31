@@ -20,9 +20,9 @@ from .pacer import run_capture_loop
 from .paths import SessionPaths
 from .preview import encode_preview_jpegs
 from .recovery import list_pending_staging, recover_orphan_staging
-from .sidecars import persist_episode_sidecars
 from .snapshot import build_session_snapshot
 from .state_machine import InvalidStateError, SessionState, SessionStateMachine
+from .stop_flow import settle_stop_result
 from .telemetry import TelemetryHub
 from .writer_ipc import IsolatedWriterHandle
 
@@ -35,6 +35,7 @@ class EdgeSessionController:
         fps: int = 30, width: int = 640, height: int = 480,
         task_prompt: str = "pick_and_place_demo", queue_capacity: int = 64,
         adapter_options: dict[str, Any] | None = None,
+        drop_fill_max_ratio: float = 0.01, drop_fill_max_gap: int = 2,
     ) -> None:
         self._lock = threading.RLock()
         paths = SessionPaths.from_raw(output_dir)
@@ -43,6 +44,7 @@ class EdgeSessionController:
             paths=paths, fps=int(fps), width=int(width), height=int(height),
             task_prompt=task_prompt, queue_capacity=max(4, int(queue_capacity)),
             adapter_options=dict(adapter_options or {}),
+            drop_fill_max_ratio=float(drop_fill_max_ratio), drop_fill_max_gap=drop_fill_max_gap,
         )
         self._sink: DatasetSink = create_sink(sink_id)
         self._adapter: HardwareAdapter = self._cfg.create_adapter(adapter_id)
@@ -65,11 +67,18 @@ class EdgeSessionController:
         self._recover_on_startup()
 
     def _recover_on_startup(self) -> None:
-        if list_pending_staging(self._cfg.paths.root):
+        pending = list_pending_staging(self._cfg.paths.root)
+        if pending:
             self._sm.transition(SessionState.RECOVERING, reason="startup_orphan_detected")
-            rec = recover_orphan_staging(self._cfg.paths.root, reason="startup_recovery")
-            self._log_incident("recovery", f"Quarantined {rec['recovered_count']} orphan run(s)")
+        rec = recover_orphan_staging(
+            self._cfg.paths.root, reason="startup_recovery", sink=self._sink
+        )
+        if pending:
+            self._log_incident("recovery", f"Recovered {rec['recovered_count']} orphan run(s)")
             self._sm.transition(SessionState.IDLE, reason="startup_recovery_complete")
+        if rec["orphan_sweep"]:
+            swept = len(rec["orphan_sweep"]["files"])
+            self._log_incident("orphan_sweep", f"Quarantined {swept} unreferenced file(s)")
 
     def _log_incident(self, kind: str, message: str) -> None:
         self._incidents.append(
@@ -172,6 +181,7 @@ class EdgeSessionController:
                 job,
                 initial_delay_ms=self._chaos.c2_slow_disk_ms,
                 queue_capacity=self._cfg.queue_capacity,
+                drop_policy=self._cfg.drop_policy(),
             )
             pid = writer.start()
             self._writer, self._active_run_id = writer, run_id
@@ -210,30 +220,25 @@ class EdgeSessionController:
     def stop_recording(self) -> dict[str, Any]:
         self._join_capture_thread(timeout=5.0)
         with self._lock:
-            writer = self._writer
+            writer, run_id = self._writer, self._active_run_id
             if self._sm.state == SessionState.QUARANTINED:
                 return {"ok": False, "state": "QUARANTINED", "error": "Writer crashed; recover."}
             if self._sm.state not in (SessionState.RECORDING, SessionState.DEGRADED):
                 raise InvalidStateError(f"Not recording (state={self._sm.state.value})")
             self._sm.transition(SessionState.FINALIZING, reason="stop_requested")
+            ep_i = int(self._active_episode_index or 0)
+            audit = self._sync_audit.summary(episode_index=ep_i)
+            sidecars = {"calibration": self._adapter.get_calibration(), "sync_audit": audit}
         assert writer is not None
-        result = writer.finish(timeout_s=30.0)
+        result = writer.finish(timeout_s=30.0, sidecars=sidecars)
         with self._lock:
             self._writer = self._active_run_id = self._active_episode_index = None
             if result.get("ok"):
-                receipt = result.get("receipt") or {}
-                self._last_receipt = receipt
-                ep_i = int(receipt.get("episode_index", 0))
-                persist_episode_sidecars(
-                    self._cfg.paths.root, episode_index=ep_i,
-                    calibration=self._adapter.get_calibration(),
-                    sync_audit=self._sync_audit.summary(episode_index=ep_i),
-                )
-                self._sm.transition(SessionState.ARMED, reason="episode_committed")
-            else:
-                self._sm.transition(SessionState.QUARANTINED, reason="finalize_failed")
-                self._log_incident("finalize_failed", str(result.get("error", "unknown")))
-            return result
+                self._last_receipt = result.get("receipt") or {}
+            return settle_stop_result(
+                result, sm=self._sm, dataset_root=self._cfg.paths.root, run_id=run_id,
+                log_incident=self._log_incident,
+            )
 
     def recover_quarantine(self) -> dict[str, Any]:
         self._join_capture_thread(timeout=3.0)
@@ -241,7 +246,9 @@ class EdgeSessionController:
             self._kill_active_writer()
             if self._sm.state in (SessionState.QUARANTINED, SessionState.IDLE):
                 self._sm.transition(SessionState.RECOVERING, reason="recovery_requested")
-            rec = recover_orphan_staging(self._cfg.paths.root, reason="explicit_recovery")
+            rec = recover_orphan_staging(
+                self._cfg.paths.root, reason="explicit_recovery", sink=self._sink
+            )
             self._chaos.c3_kill_writer_after_frames = 0
             if self._sm.state == SessionState.RECOVERING:
                 self._sm.transition(SessionState.IDLE, reason="recovery_complete")

@@ -15,14 +15,32 @@ from ..engine.session import EdgeSessionController
 from ..sinks.registry import list_sinks
 from ..version import APP_VERSION
 
+SIM_TELEOP_MODES: frozenset[str] = frozenset({"physics_sim", "synthetic"})
 
-def _validate_output_dir(raw: str) -> Path:
+
+def validate_output_dir(raw: str) -> Path:
+    """Validate and normalize a local MCP output_dir, rejecting UNC and '..' traversal."""
     text = raw.strip()
     if not text or text.startswith("\\\\") or text.startswith("//"):
         raise ValueError("UNC or empty output_dir paths are rejected")
     if ".." in Path(text).parts:
         raise ValueError("Parent traversal '..' in output_dir is not allowed")
     return SessionPaths.from_raw(Path(text)).root
+
+
+def guard_sim_teleop_target(snap: dict[str, Any]) -> str | None:
+    """Return a block reason if MCP teleop is attempted on a non-simulation adapter."""
+    adapter = snap.get("adapter") or {}
+    mode = str(adapter.get("mode") or "")
+    if mode in SIM_TELEOP_MODES:
+        return None
+    adapter_id = str(adapter.get("adapter_id") or "unknown")
+    allowed = ", ".join(sorted(SIM_TELEOP_MODES))
+    return (
+        f"MCP teleop control is restricted to simulation adapters ({allowed}); "
+        f"refused for adapter '{adapter_id}' (mode='{mode or 'unknown'}'). "
+        "Use hardware controls or WebGamepad for real devices."
+    )
 
 
 class SessionBackend(ABC):
@@ -152,7 +170,7 @@ class LocalSessionBackend(SessionBackend):
         task_prompt: str | None = None,
         output_dir: str | None = None,
     ) -> dict[str, Any]:
-        out_path = _validate_output_dir(output_dir) if output_dir else None
+        out_path = validate_output_dir(output_dir) if output_dir else None
         return self._ctrl.configure(
             adapter_id=adapter_id,
             env_id=env_id,
@@ -197,6 +215,43 @@ class LocalSessionBackend(SessionBackend):
         self._ctrl.shutdown()
 
 
+def apply_session_and_sim_control(
+    backend: SessionBackend,
+    *,
+    cfg_kwargs: dict[str, Any],
+    control_dx: float | None,
+    control_dy: float | None,
+    extra: dict[str, Any],
+) -> tuple[dict[str, Any], str | None]:
+    """Apply session configuration and guarded simulation-only teleop commands."""
+    has_cfg = any(v is not None for v in cfg_kwargs.values())
+    snap = backend.configure(**cfg_kwargs) if has_cfg else backend.snapshot()
+    if control_dx is None and control_dy is None and not extra:
+        return snap, None
+    blocked_reason = guard_sim_teleop_target(snap)
+    if blocked_reason is not None:
+        return snap, blocked_reason
+    backend.send_control(float(control_dx or 0.0), float(control_dy or 0.0), extra=extra)
+    return snap, None
+
+
+def _wait_recording_window(
+    backend: SessionBackend,
+    duration_s: float,
+    poll_interval_s: float = 0.2,
+) -> tuple[bool, dict[str, Any]]:
+    """Poll session state during a timed recording so crashes or manual stops exit early."""
+    deadline = time.monotonic() + duration_s
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.0:
+            return False, backend.snapshot()
+        time.sleep(min(poll_interval_s, remaining))
+        cur = backend.snapshot()
+        if cur.get("state") not in ("RECORDING", "DEGRADED"):
+            return True, cur
+
+
 def record_timed_episode(
     backend: SessionBackend,
     *,
@@ -204,7 +259,7 @@ def record_timed_episode(
     task_prompt: str | None = None,
     auto_preflight: bool = True,
 ) -> dict[str, Any]:
-    """Run a bounded-duration recording cycle and always stop + commit cleanly."""
+    """Run a bounded-duration recording cycle and exit early on crash or manual stop."""
     clamped = max(0.3, min(60.0, float(duration_s)))
     snap = backend.snapshot()
     if auto_preflight and snap.get("state") != "ARMED":
@@ -212,7 +267,18 @@ def record_timed_episode(
         if not pf.get("preflight", {}).get("passed", False):
             return {"ok": False, "stage": "preflight", **pf}
     started = backend.start_recording(task_prompt=task_prompt)
-    time.sleep(clamped)
+    aborted, cur_snap = _wait_recording_window(backend, clamped)
+    if aborted:
+        return {
+            "ok": False,
+            "aborted": True,
+            "stage": "recording",
+            "state": cur_snap.get("state"),
+            "duration_s": clamped,
+            "output_dir": cur_snap.get("output_dir"),
+            "started": started,
+            "recent_incidents": (cur_snap.get("incidents") or [])[-5:],
+        }
     stopped = backend.stop_recording()
     return {
         "ok": bool(stopped.get("ok")),

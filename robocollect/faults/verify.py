@@ -12,6 +12,9 @@ import pyarrow.parquet as pq
 from ..engine.session import EdgeSessionController
 from ..engine.state_machine import InvalidStateError
 from ..sinks.lerobot_v21_sink import LeRobotV21Sink
+from ..verify import verify_dataset
+
+DROP_REJECT_REASON = "frame_drop_threshold_exceeded"
 
 
 def _run_c1_camera_drop(base_dir: Path) -> dict[str, Any]:
@@ -55,10 +58,14 @@ def _run_c2_slow_disk_backpressure(base_dir: Path) -> dict[str, Any]:
         result = ctrl.stop_recording()
         max_depth = int(mid_snap["telemetry"]["max_queue_depth"])
         rss_mb = float(result.get("rss_mb", mid_snap["telemetry"]["writer_rss_mb"]))
+        # Under the W1 frame-drop policy a heavily-dropped episode is either committed with
+        # filled slots or rejected+quarantined; both are valid as long as the dataset verifies.
+        handled = bool(result.get("ok")) or result.get("reason") == DROP_REJECT_REASON
         return {
             "id": "C2",
             "name": "slow_disk_bounded_backpressure",
-            "passed": bool(result.get("ok")) and max_depth >= 6 and rss_mb < 300.0,
+            "passed": handled and max_depth >= 6 and rss_mb < 300.0,
+            "commit_outcome": "committed" if result.get("ok") else str(result.get("reason")),
             "max_queue_depth": max_depth,
             "queue_capacity": 12,
             "writer_rss_mb": rss_mb,
@@ -180,15 +187,29 @@ def _run_c6_discard_last_rollback(base_dir: Path) -> dict[str, Any]:
         ctrl.shutdown()
 
 
+def _attach_verify(base_dir: Path, scenario: dict[str, Any]) -> dict[str, Any]:
+    """Gate each scenario on the dataset invariant checker (C5 must show only timestamp_grid)."""
+    report = verify_dataset(base_dir / str(scenario["id"]).lower())
+    if scenario["id"] == "C5":
+        verify_passed = bool(report.issues) and report.codes() == {"timestamp_grid"}
+    else:
+        verify_passed = report.ok
+    scenario["verify"] = report.to_dict()
+    scenario["verify_passed"] = verify_passed
+    scenario["passed"] = bool(scenario["passed"]) and verify_passed
+    return scenario
+
+
 def _run_all(base: Path) -> list[dict[str, Any]]:
-    return [
-        _run_c1_camera_drop(base),
-        _run_c2_slow_disk_backpressure(base),
-        _run_c3_writer_sigkill_recovery(base),
-        _run_c4_preflight_block(base),
-        _run_c5_bad_episode_injection(base),
-        _run_c6_discard_last_rollback(base),
-    ]
+    runners = (
+        _run_c1_camera_drop,
+        _run_c2_slow_disk_backpressure,
+        _run_c3_writer_sigkill_recovery,
+        _run_c4_preflight_block,
+        _run_c5_bad_episode_injection,
+        _run_c6_discard_last_rollback,
+    )
+    return [_attach_verify(base, runner(base)) for runner in runners]
 
 
 def verify_chaos_suite(work_root: Path | None = None) -> dict[str, Any]:

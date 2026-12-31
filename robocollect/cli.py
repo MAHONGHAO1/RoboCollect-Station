@@ -18,6 +18,7 @@ from .bench import format_benchmark_summary, run_steady_state_benchmark
 from .engine.session import EdgeSessionController
 from .faults.verify import verify_chaos_suite
 from .sinks.registry import list_sinks
+from .verify import verify_dataset
 from .version import APP_VERSION, DEFAULT_PORT
 
 
@@ -65,6 +66,19 @@ def _cmd_verify_chaos(args: argparse.Namespace) -> int:
             print(f"[{mark}] {item['id']} {item['name']} -> {item}")
         print(f"Summary: {report['passed_count']}/{report['total_count']} ({report['elapsed_s']}s)")
     return 0 if report["passed"] else 1
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    report = verify_dataset(args.dataset_dir, decode_videos=not args.fast)
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+    else:
+        for item in [*report.issues, *report.warnings]:
+            ep = "-" if item.episode_index is None else item.episode_index
+            print(f"[{item.code}] episode={ep}: {item.detail}")
+        status = "OK" if report.ok else "FAIL"
+        print(f"{status}: {report.episodes_checked} episode(s), {len(report.issues)} issue(s)")
+    return 0 if report.ok else 1
 
 
 def _cmd_bench(args: argparse.Namespace) -> int:
@@ -179,6 +193,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_chaos.add_argument("--work-root", type=Path, default=None)
     p_chaos.add_argument("--json", action="store_true")
     p_chaos.set_defaults(handler=_cmd_verify_chaos)
+
+    p_ver = sub.add_parser("verify", help="Check a LeRobot v2.1 dataset against invariants")
+    p_ver.add_argument("dataset_dir", type=Path)
+    p_ver.add_argument("--json", action="store_true")
+    p_ver.add_argument("--fast", action="store_true", help="Count video frames from metadata")
+    p_ver.set_defaults(handler=_cmd_verify)
 
     p_bench = sub.add_parser("bench", help="Run sustained edge steady-state benchmark")
     p_bench.add_argument("--duration", type=float, default=10.0)
