@@ -126,7 +126,7 @@ def test_mujoco_arm_full_session_lerobot_v21_recording(
         assert started["state"] == "RECORDING"
         time.sleep(0.9)
         stopped = ctrl.stop_recording()
-        assert stopped["ok"] is True
+        assert stopped["ok"] is True, stopped
 
         info = json.loads((out_dir / "meta" / "info.json").read_text(encoding="utf-8"))
         assert info["robot_type"] == "franka_panda"

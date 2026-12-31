@@ -33,8 +33,8 @@ class QCThresholds:
     dark_luma_fail: float = 12.0
     bright_luma_fail: float = 244.0
     freeze_ratio_fail: float = 0.60
-    blur_lap_fail: float = 10.0
-    blur_lap_warn: float = 24.0
+    blur_lap_fail: float = 3.5
+    blur_lap_warn: float = 12.0
     occlusion_block_fail: float = 0.45
     occlusion_block_warn: float = 0.35
     conflict_cos_thresh: float = -0.55

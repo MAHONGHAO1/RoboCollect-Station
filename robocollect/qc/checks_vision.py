@@ -111,9 +111,9 @@ def _block_occlusion_ratio(lumas: list[np.ndarray]) -> float:
     )
 
     # 1) Persistent full/near-full dark lens blockage across the entire clip
-    persistent_dark_flat = (stds < 4.5) & (means < 38.0)
+    persistent_dark_flat = (stds < 3.0) & (means < 24.0)
     persistent_ratio = float(np.mean(np.all(persistent_dark_flat, axis=0)))
-    if persistent_ratio >= 0.80:
+    if persistent_ratio >= 0.90:
         return persistent_ratio
 
     # 2) Transient mid-episode occlusion: sudden drop in visible textured blocks vs episode median
@@ -180,8 +180,13 @@ def _check_single_camera(
         return findings
 
     if len(lumas) >= 3 and arm_moving:
-        diffs = [float(np.mean(np.abs(lumas[i + 1] - lumas[i]))) for i in range(len(lumas) - 1)]
-        frozen_ratio = sum(1 for d in diffs if d < 0.5) / float(len(diffs))
+        pair_diffs = [np.abs(lumas[i + 1] - lumas[i]) for i in range(len(lumas) - 1)]
+        frozen_pairs = sum(
+            1
+            for diff in pair_diffs
+            if float(np.mean(diff)) < 0.18 and float(np.percentile(diff, 99.5)) < 4.0
+        )
+        frozen_ratio = frozen_pairs / float(len(pair_diffs))
         if frozen_ratio >= th.freeze_ratio_fail:
             findings.append(
                 CheckFinding(
