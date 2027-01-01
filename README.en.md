@@ -17,17 +17,19 @@ RoboCollect Station solves this in two complementary modes:
 2. **Crash-Safe Capture Station (`robocollect serve` / `shift` / `export --v3`)**: 8-point preflight gate, process-isolated writer with bounded queue, six-phase `fsync` + WAL atomic commits, staging red-light review gate (`REVIEW_PENDING`), and verified `LeRobotDataset v3.0` export.
 
 ![RoboCollect Watch on 50 real physical SO-100 episodes](docs/assets/watch-real-so100-dark.png)
-*Live Watch capture on real physical SO-100 dataset `so100_sweet_pick` (50 dual-cam episodes): 49 green / 1 yellow / 0 red (0% red false positives), 66% desk coverage via built-in forward kinematics highlighting the back-left cold zone (red ★), 16 ms eval latency, and 0 bytes modified in the watched folder.*
+*Live Watch capture on real physical SO-100 dataset `so100_sweet_pick` (50 real episodes, 39 real videos; preview shows ep #49 top-down view): 49 green / 1 yellow / 0 red (0% red false positives), 66% desk coverage via built-in forward kinematics highlighting the back-left cold zone (red ★), 16 ms eval latency, and 0 bytes modified in the watched folder.*
 
 ---
 
 ## Quick Start
 
+> PyPI currently hosts `v0.4.1`; until `v0.5.0` ships after the 2-hour physical soak test, install from `main` to use `watch`, `shift`, `verify`, `export --v3`, and `[lerobot]`.
+
 ### 1. Companion Watch (keep your existing recorder, 100% read-only)
 
 ```bash
-pip install "robocollect-station[web]"
-# Add [formats] if watching per-episode HDF5 directories
+pip install "robocollect-station[web] @ git+https://github.com/MAHONGHAO1/RoboCollect-Station.git"
+# Use [web,formats] if watching per-episode HDF5 directories
 robocollect watch ./path/to/your_dataset
 ```
 
@@ -36,13 +38,13 @@ All QC ledgers and coverage state live outside your dataset under `~/.cache/robo
 ### 2. Crash-Safe Capture & Verified v3.0 Export
 
 ```bash
-# Install station UI + USB cameras + official LeRobot adapter/loader support
-pip install "robocollect-station[web,camera,lerobot]"
+# Install station UI + USB cameras + official LeRobot adapter/loader support (from main)
+pip install "robocollect-station[web,camera,lerobot] @ git+https://github.com/MAHONGHAO1/RoboCollect-Station.git"
 
-# Start workstation UI (default port 8764)
+# Start workstation UI (default port 8764; Web hotkeys Space / ← / Enter work cross-platform)
 robocollect serve --output-dir ./shift_run
 
-# Or run continuous CLI shift capture with hotkeys/foot-pedal & writer pre-warm
+# Or run continuous CLI shift capture with writer pre-warm (CLI TTY hotkeys currently bind on Windows)
 robocollect shift --output-dir ./shift_run --task "pick_cup"
 
 # Verify invariants and export filtered LeRobotDataset v3.0
@@ -51,18 +53,18 @@ robocollect export ./shift_run -o ./shift_v3 --v3 --exclude-red --json
 ```
 
 <details>
-<summary>Optional dependency extras</summary>
+<summary>Optional dependency extras (local editable install)</summary>
 
-Core CLI depends only on `numpy`, `pyarrow`, `av`, `pillow`, and `psutil` (zero runtime dependency on `RoboData`):
+Core CLI depends only on `numpy`, `pyarrow`, `av`, `pillow`, and `psutil` (zero runtime dependency on `RoboData`). From a local checkout:
 
 ```bash
-pip install robocollect-station                      # Core CLI: record / verify / export / bench / verify-chaos
-pip install "robocollect-station[web]"               # FastAPI + Station/Watch UI
-pip install "robocollect-station[web,camera]"        # OpenCV async USB camera capture
-pip install "robocollect-station[web,formats]"       # h5py support for per-episode HDF5 watching
-pip install "robocollect-station[web,lerobot]"       # lerobot + datasets + pandas (hardware adapter & v3 loader check)
-pip install "robocollect-station[web,sim]"           # Optional zero-hardware MuJoCo sandbox (robocollect serve --demo)
-pip install "robocollect-station[mcp]"               # Optional low-frequency ops MCP server (8 tools)
+pip install -e .                      # Core CLI: record / verify / export / bench / verify-chaos
+pip install -e ".[web]"               # FastAPI + Station/Watch UI
+pip install -e ".[web,camera]"        # OpenCV async USB camera capture
+pip install -e ".[web,formats]"       # h5py support for per-episode HDF5 watching
+pip install -e ".[web,lerobot]"       # lerobot + datasets + pandas (hardware adapter & v3 loader check)
+pip install -e ".[web,sim]"           # Optional zero-hardware MuJoCo sandbox (robocollect serve --demo)
+pip install -e ".[mcp]"               # Optional low-frequency ops MCP server (8 tools)
 ```
 
 </details>

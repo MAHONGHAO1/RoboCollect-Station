@@ -22,6 +22,7 @@ from robocollect.adapters.lerobot_robot.camera_bridge import (
 from robocollect.cli import main as cli_main
 from robocollect.engine.session import EdgeSessionController
 from robocollect.export import export_dataset_v3
+from robocollect.export.v3_writer import _feature_stats
 from robocollect.watch.loaders import EpisodeRef, detect_watch_format, load_episode_sample
 from robocollect.watch.v3_meta import _load_v3_tasks
 
@@ -150,9 +151,16 @@ def test_export_v3_filters_and_error_branches(tmp_path: Path) -> None:
         assert legacy_key not in v3_info
 
     v3_stats = json.loads((out_filtered / "meta" / "stats.json").read_text(encoding="utf-8"))
+    for feat_key in v3_info["features"]:
+        assert feat_key in v3_stats, f"Missing feature {feat_key} in v3 meta/stats.json"
     for feat in ("observation.state", "action"):
         for q_key in ("q01", "q10", "q50", "q90", "q99"):
             assert q_key in v3_stats[feat]
+    # 1D and 0-row edge cases in _feature_stats never crash and always return list-valued stats
+    s1d = _feature_stats(np.arange(5, dtype=np.float64))
+    assert isinstance(s1d["min"], list) and len(s1d["min"]) == 1
+    s0 = _feature_stats(np.empty((0, 3), dtype=np.float64))
+    assert s0["count"] == [0] and s0["min"] == [0.0, 0.0, 0.0]
 
     tasks_tbl = pq.read_table(out_filtered / "meta" / "tasks.parquet")
     pandas_meta = json.loads((tasks_tbl.schema.metadata or {})[b"pandas"].decode("utf-8"))
@@ -172,11 +180,21 @@ def test_export_v3_filters_and_error_branches(tmp_path: Path) -> None:
     rep_exists = export_dataset_v3(ds_dir, out_filtered, overwrite=False)
     assert rep_exists.ok is False and "already exists" in rep_exists.error
 
-    # Official loader failure propagates cleanly
+    # Official loader failure AND uncaught exception both propagate cleanly into ExportV3Report
     rep_fail_loader = export_dataset_v3(
         ds_dir, out_filtered, overwrite=True, official_loader_check=lambda _p: False
     )
     assert rep_fail_loader.ok is False and rep_fail_loader.official_loader_checked is True
+    assert rep_fail_loader.error
+
+    def _boom(_p: Path) -> bool:
+        raise RuntimeError("codec missing")
+
+    rep_exc_loader = export_dataset_v3(
+        ds_dir, out_filtered, overwrite=True, official_loader_check=_boom
+    )
+    assert rep_exc_loader.ok is False and rep_exc_loader.official_loader_checked is True
+    assert "codec missing" in rep_exc_loader.error
 
     # CLI export without --v3 returns non-zero cleanly
     assert cli_main(["export", str(ds_dir), "-o", str(tmp_path / "no_flag")]) == 2

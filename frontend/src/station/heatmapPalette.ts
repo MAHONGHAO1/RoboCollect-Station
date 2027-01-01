@@ -20,6 +20,7 @@ interface TrafficLightPalette {
   border: string;
   surface: string;
   badgeBg: string;
+  badgeInk: string;
   ink: string;
   chipBorder: string;
   divider: string;
@@ -53,7 +54,7 @@ export function getHeatmapCellVisual(
   isCold: boolean,
 ): HeatmapCellVisual {
   const coldBorder = theme === 'dark' ? '#fb7185' : '#e11d48';
-  if (count <= 0) {
+  if (!Number.isFinite(count) || count <= 0) {
     return {
       background: theme === 'dark' ? 'rgba(148, 163, 184, 0.07)' : 'rgba(15, 23, 42, 0.045)',
       color: isCold ? coldBorder : 'var(--fg-muted)',
@@ -64,7 +65,8 @@ export function getHeatmapCellVisual(
           : 'rgba(15, 23, 42, 0.11)',
     };
   }
-  const ratio = Math.min(1, Math.max(0.08, count / Math.max(1, maxCount)));
+  const safeMax = Number.isFinite(maxCount) && maxCount > 0 ? maxCount : 1;
+  const ratio = Math.min(1, Math.max(0.08, count / safeMax));
   const scale = theme === 'dark' ? DARK_HEAT_SCALE : LIGHT_HEAT_SCALE;
   const base = scale(ratio);
   const bgHex = base.hex();
@@ -91,36 +93,59 @@ export function getHeatmapLegendStops(theme: StationTheme): HeatmapLegendStop[] 
   ];
 }
 
-const LIGHT_SEEDS: Record<QCLight, { seed: string; labelZh: string; labelEn: string }> = {
-  green: { seed: '#10b981', labelZh: '绿灯通过', labelEn: 'GREEN PASS' },
-  yellow: { seed: '#f59e0b', labelZh: '黄灯提醒', labelEn: 'YELLOW WARN' },
-  red: { seed: '#ef4444', labelZh: '红灯拦截', labelEn: 'RED BLOCK' },
+const LIGHT_SEEDS: Record<
+  QCLight,
+  { seed: string; badgeHex: string; lightInkHex: string; labelZh: string; labelEn: string }
+> = {
+  green: {
+    seed: '#10b981',
+    badgeHex: '#047857',
+    lightInkHex: '#065f46',
+    labelZh: '绿灯通过',
+    labelEn: 'GREEN PASS',
+  },
+  yellow: {
+    seed: '#f59e0b',
+    badgeHex: '#b45309',
+    lightInkHex: '#92400e',
+    labelZh: '黄灯提醒',
+    labelEn: 'YELLOW WARN',
+  },
+  red: {
+    seed: '#ef4444',
+    badgeHex: '#b91c1c',
+    lightInkHex: '#991b1b',
+    labelZh: '红灯拦截',
+    labelEn: 'RED BLOCK',
+  },
 };
 
 export function getTrafficLightPalette(
   light: QCLight,
   theme: StationTheme,
 ): TrafficLightPalette {
-  const { seed, labelZh, labelEn } = LIGHT_SEEDS[light];
+  const { seed, badgeHex, lightInkHex, labelZh, labelEn } = LIGHT_SEEDS[light];
   const base = chroma(seed);
   if (theme === 'dark') {
     return {
       border: base.alpha(0.72).css(),
       surface: base.alpha(light === 'red' ? 0.15 : 0.11).css(),
-      badgeBg: base.darken(0.35).hex(),
-      ink: base.brighten(0.75).hex(),
-      chipBorder: base.alpha(0.55).css(),
+      badgeBg: badgeHex,
+      badgeInk: '#ffffff',
+      ink: base.brighten(0.85).hex(),
+      chipBorder: base.alpha(0.58).css(),
       divider: base.alpha(0.32).css(),
       labelZh,
       labelEn,
     };
   }
   return {
-    border: base.darken(0.2).alpha(0.75).css(),
+    border: base.darken(0.35).alpha(0.75).css(),
     surface: base.alpha(light === 'red' ? 0.1 : 0.09).css(),
-    badgeBg: base.darken(0.45).hex(),
-    ink: base.darken(0.9).hex(),
-    chipBorder: base.darken(0.25).alpha(0.55).css(),
+    badgeBg: badgeHex,
+    badgeInk: '#ffffff',
+    ink: lightInkHex,
+    chipBorder: chroma(lightInkHex).alpha(0.5).css(),
     divider: base.alpha(0.28).css(),
     labelZh,
     labelEn,

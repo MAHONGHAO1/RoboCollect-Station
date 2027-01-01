@@ -89,16 +89,16 @@ export function TrafficLightHero({
             initial={{ scale: 0.88, opacity: 0.7 }}
             animate={{ scale: 1, opacity: 1 }}
             transition={SPRING_TACTILE}
-            className="w-12 h-12 rounded-lg flex items-center justify-center shrink-0 text-white"
-            style={{ background: palette.badgeBg }}
+            className="w-12 h-12 rounded-lg flex items-center justify-center shrink-0"
+            style={{ background: palette.badgeBg, color: palette.badgeInk }}
           >
             <Icon className="w-7 h-7" />
           </motion.div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span
-                className="text-xs font-bold px-2 py-0.5 rounded-md text-white tracking-wide"
-                style={{ background: palette.badgeBg }}
+                className="text-xs font-bold px-2 py-0.5 rounded-md tracking-wide"
+                style={{ background: palette.badgeBg, color: palette.badgeInk }}
               >
                 {pickText(lang, palette.labelZh, palette.labelEn)}
               </span>
@@ -140,7 +140,7 @@ export function TrafficLightHero({
         <div className="flex flex-wrap gap-1.5">
           {report.findings.slice(0, 4).map((f, idx) => (
             <motion.span
-              key={f.rule_id}
+              key={`${f.rule_id}-${idx}`}
               initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ ...SPRING_TACTILE, delay: idx * 0.03 }}
@@ -196,7 +196,10 @@ export function TrafficLightHero({
                 whileTap={BUTTON_TAP}
                 whileHover={BUTTON_HOVER}
                 transition={SPRING_TACTILE}
-                onClick={onDiscardPending}
+                onClick={() => {
+                  setOverrideReason('');
+                  onDiscardPending?.();
+                }}
                 className="px-3.5 py-1.5 rounded-md text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 style={{ background: '#dc2626' }}
               >

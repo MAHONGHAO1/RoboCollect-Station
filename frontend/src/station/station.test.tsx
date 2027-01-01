@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import chroma from 'chroma-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { cockpitApi } from '../cockpit/api';
@@ -267,24 +268,33 @@ describe('StationWorkstation, WatchWorkstation, stationApi, and Audio Feedback',
     expect(fakeOsc.start).toHaveBeenCalled();
   });
 
-  it('derives chroma.js heatmap cells, legends, and traffic-light palettes for dark and light themes', () => {
+  it('derives chroma.js heatmap cells, NaN guards, legends, and WCAG AA traffic-light palettes', () => {
     for (const theme of ['dark', 'light'] as const) {
       const empty = getHeatmapCellVisual(0, 5, theme, false);
+      const nanCell = getHeatmapCellVisual(Number.NaN, Number.NaN, theme, false);
       const cold = getHeatmapCellVisual(0, 5, theme, true);
       const mid = getHeatmapCellVisual(2, 5, theme, false);
       const peak = getHeatmapCellVisual(5, 5, theme, true);
       expect(empty.background).toMatch(/^rgba?\(/);
+      expect(nanCell.background).toBe(empty.background);
       expect(cold.borderColor).not.toBe(empty.borderColor);
       expect(mid.background).toMatch(/^rgba?\(/);
       expect(peak.color).toMatch(/^#/);
 
       const stops = getHeatmapLegendStops(theme);
       expect(stops).toHaveLength(5);
+      const panelBg = theme === 'dark' ? '#111419' : '#f8f9fb';
       for (const light of ['green', 'yellow', 'red'] as const) {
         const pal = getTrafficLightPalette(light, theme);
         expect(pal.badgeBg).toMatch(/^#/);
         expect(pal.ink).toMatch(/^#/);
         expect(pal.surface).toMatch(/^rgba?\(/);
+        // Badge contrast against badgeInk must meet WCAG AA (>= 4.5:1)
+        expect(chroma.contrast(pal.badgeBg, pal.badgeInk)).toBeGreaterThanOrEqual(4.5);
+        // Ink contrast over blended hero surface must also meet WCAG AA (>= 4.5:1)
+        const surf = chroma(pal.surface);
+        const blended = chroma.mix(panelBg, surf.alpha(1), surf.alpha(), 'rgb');
+        expect(chroma.contrast(blended, pal.ink)).toBeGreaterThanOrEqual(4.5);
       }
     }
   });

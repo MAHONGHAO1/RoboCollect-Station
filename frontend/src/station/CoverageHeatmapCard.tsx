@@ -46,7 +46,8 @@ export function CoverageHeatmapCard({
   };
 
   const grid = coverage?.grid || Array.from({ length: 8 }, () => Array<number>(8).fill(0));
-  const maxVal = Math.max(1, ...grid.flat());
+  const finiteCounts = grid.flat().filter((v) => Number.isFinite(v) && v > 0);
+  const maxVal = finiteCounts.length > 0 ? Math.max(...finiteCounts) : 1;
   const coldRow = coverage?.cold_cell?.[0] ?? 3;
   const coldCol = coverage?.cold_cell?.[1] ?? 3;
   const modePair = coverage ? MODE_LABELS[coverage.mode] : MODE_LABELS.polar_sector;

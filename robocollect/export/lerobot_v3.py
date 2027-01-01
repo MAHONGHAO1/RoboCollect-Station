@@ -162,7 +162,17 @@ def _build_v3_parquet_and_meta(
             meta_row[f"videos/{cam}/from_timestamp"] = t0
             meta_row[f"videos/{cam}/to_timestamp"] = t1
 
-    write_v3_meta_files(out_dir, info, merged, ep_meta_rows, task_to_idx, global_idx)
+    kept_old_indices = {int(r["episode_index"]) for r in kept_rows}
+    write_v3_meta_files(
+        out_dir,
+        info,
+        merged,
+        ep_meta_rows,
+        task_to_idx,
+        global_idx,
+        src_dir=src_dir,
+        kept_old_indices=kept_old_indices,
+    )
     return global_idx
 
 
@@ -183,6 +193,24 @@ def _default_official_loader_check(out_dir: Path) -> bool:
     sample = ds[0]
     task_val = sample.get("task")
     return len(ds) > 0 and isinstance(task_val, str) and bool(task_val.strip())
+
+
+def _run_official_loader_gate(
+    checker: Callable[[Path], bool], out_dir: Path, rep: ExportV3Report
+) -> ExportV3Report:
+    rep.official_loader_checked = True
+    try:
+        passed = bool(checker(out_dir))
+    except Exception as exc:
+        rep.official_loader_passed = False
+        rep.ok = False
+        rep.error = f"Official LeRobotDataset loader verification failed: {exc}"
+        return rep
+    rep.official_loader_passed = passed
+    rep.ok = passed
+    if not passed:
+        rep.error = "Official LeRobotDataset loader verification failed"
+    return rep
 
 
 def export_dataset_v3(
@@ -228,20 +256,11 @@ def export_dataset_v3(
     rep.episodes_exported = len(kept)
     rep.total_frames = total_frames
 
-    checker = official_loader_check
-    if checker is not None:
-        rep.official_loader_checked = True
-        rep.official_loader_passed = bool(checker(out_dir))
-        rep.ok = rep.official_loader_passed
-        if not rep.ok:
-            rep.error = "Official LeRobotDataset loader verification failed"
-        return rep
+    if official_loader_check is not None:
+        return _run_official_loader_gate(official_loader_check, out_dir, rep)
 
     if _has_official_lerobot_dataset():
-        rep.official_loader_checked = True
-        rep.official_loader_passed = _default_official_loader_check(out_dir)
-        rep.ok = rep.official_loader_passed
-        return rep
+        return _run_official_loader_gate(_default_official_loader_check, out_dir, rep)
 
     rep.ok = True
     return rep

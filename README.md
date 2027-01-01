@@ -17,17 +17,19 @@ RoboCollect Station 提供两条互补用法：
 2. **防崩溃自管工位（`robocollect serve` / `shift` / `export --v3`）**：8 项班前体检门禁、独立写盘子进程与有界队列、六阶段 `fsync` + WAL 原子提交、红灯暂存拦截（`REVIEW_PENDING`），收工后经 `robocollect verify` 校验导出标准 `LeRobotDataset v3.0`。
 
 ![RoboCollect Watch 监听真实 SO-100 50 条物理采集数据](docs/assets/watch-real-so100-dark.png)
-*真实物理 SO-100 数据集 `so100_sweet_pick`（50 条双摄轨迹）伴侣监工实拍：49 绿 / 1 黄 / 0 红（0% 红灯误报），内置正运动学还原 66% 桌面覆盖热力图并标出左后角冷区（红框 ★），单条质检 16 ms，原目录 0 字节改动。*
+*真实物理 SO-100 数据集 `so100_sweet_pick`（50 条真机轨迹、含 39 段实拍视频，图中为第 49 集俯拍画面）伴侣监工实拍：49 绿 / 1 黄 / 0 红（0% 红灯误报），内置正运动学还原 66% 桌面覆盖热力图并标出左后角冷区（红框 ★），单条质检 16 ms，原目录 0 字节改动。*
 
 ---
 
 ## 快速开始
 
+> 当前 PyPI 稳定包仍为 `v0.4.1`；`v0.5.0` 发版前请直接从 `main` 分支安装以体验 `watch` / `shift` / `verify` / `export --v3` 与 `[lerobot]`。
+
 ### 1. 伴侣监工模式（保留现有录包器，原目录绝对只读）
 
 ```bash
-pip install "robocollect-station[web]"
-# 需要监听 HDF5 目录时附加 [formats]
+pip install "robocollect-station[web] @ git+https://github.com/MAHONGHAO1/RoboCollect-Station.git"
+# 需要监听 HDF5 目录时把 [web] 改为 [web,formats]
 robocollect watch ./path/to/your_dataset
 ```
 
@@ -36,13 +38,13 @@ robocollect watch ./path/to/your_dataset
 ### 2. 防崩溃工位采集与校验导出
 
 ```bash
-# 安装工位界面 + USB 相机 + 官方 LeRobot 适配/校验依赖
-pip install "robocollect-station[web,camera,lerobot]"
+# 安装工位界面 + USB 相机 + 官方 LeRobot 适配/校验依赖（main 预发布）
+pip install "robocollect-station[web,camera,lerobot] @ git+https://github.com/MAHONGHAO1/RoboCollect-Station.git"
 
-# 启动工位看板（默认端口 8764）
+# 启动工位看板（默认端口 8764；Web 快捷键 Space / ← / Enter 全平台通用）
 robocollect serve --output-dir ./shift_run
 
-# 或命令行连续作业循环（支持热键/脚踏与 writer 预启动）
+# 或命令行连续作业循环（含 writer 预启动；CLI 终端按键目前仅 Windows 生效）
 robocollect shift --output-dir ./shift_run --task "pick_cup"
 
 # 收工前做不变量校验，并过滤红灯轨迹导出标准 LeRobot v3.0
@@ -51,18 +53,18 @@ robocollect export ./shift_run -o ./shift_v3 --v3 --exclude-red --json
 ```
 
 <details>
-<summary>全部可选依赖组与命令行工具</summary>
+<summary>全部可选依赖组与源码安装</summary>
 
-核心 CLI 仅依赖 `numpy`、`pyarrow`、`av`、`pillow`、`psutil`（零 `RoboData` 运行时依赖）：
+核心 CLI 仅依赖 `numpy`、`pyarrow`、`av`、`pillow`、`psutil`（零 `RoboData` 运行时依赖）；本地克隆仓库后可用 `pip install -e ".[<extra>]"` 或 `uv sync --extra <extra>`：
 
 ```bash
-pip install robocollect-station                      # 纯核心 CLI：record / verify / export / bench / verify-chaos
-pip install "robocollect-station[web]"               # FastAPI + 工位/监工前端看板
-pip install "robocollect-station[web,camera]"        # 附加 OpenCV USB 摄像头异步采集
-pip install "robocollect-station[web,formats]"       # 附加 h5py，支持监听按条 HDF5 目录
-pip install "robocollect-station[web,lerobot]"       # 附加 lerobot + datasets + pandas（真机适配与 v3 官方加载校验）
-pip install "robocollect-station[web,sim]"           # 可选零硬件 MuJoCo 演示沙盒（robocollect serve --demo）
-pip install "robocollect-station[mcp]"               # 可选低频运维 MCP Server（8 工具）
+pip install -e .                      # 纯核心 CLI：record / verify / export / bench / verify-chaos
+pip install -e ".[web]"               # FastAPI + 工位/监工前端看板
+pip install -e ".[web,camera]"        # 附加 OpenCV USB 摄像头异步采集
+pip install -e ".[web,formats]"       # 附加 h5py，支持监听按条 HDF5 目录
+pip install -e ".[web,lerobot]"       # 附加 lerobot + datasets + pandas（真机适配与 v3 官方加载校验）
+pip install -e ".[web,sim]"           # 可选零硬件 MuJoCo 演示沙盒（robocollect serve --demo）
+pip install -e ".[mcp]"               # 可选低频运维 MCP Server（8 工具）
 ```
 
 </details>
