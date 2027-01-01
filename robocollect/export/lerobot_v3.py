@@ -166,14 +166,23 @@ def _build_v3_parquet_and_meta(
     return global_idx
 
 
+def _has_official_lerobot_dataset() -> bool:
+    return (
+        importlib.util.find_spec("lerobot") is not None
+        and importlib.util.find_spec("datasets") is not None
+        and importlib.util.find_spec("pandas") is not None
+    )
+
+
 def _default_official_loader_check(out_dir: Path) -> bool:
-    if importlib.util.find_spec("lerobot") is None:
+    if not _has_official_lerobot_dataset():
         return False
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
     ds = LeRobotDataset("local/robocollect_export", root=out_dir)
-    _ = ds[0]
-    return len(ds) > 0
+    sample = ds[0]
+    task_val = sample.get("task")
+    return len(ds) > 0 and isinstance(task_val, str) and bool(task_val.strip())
 
 
 def export_dataset_v3(
@@ -228,7 +237,7 @@ def export_dataset_v3(
             rep.error = "Official LeRobotDataset loader verification failed"
         return rep
 
-    if importlib.util.find_spec("lerobot") is not None:
+    if _has_official_lerobot_dataset():
         rep.official_loader_checked = True
         rep.official_loader_passed = _default_official_loader_check(out_dir)
         rep.ok = rep.official_loader_passed

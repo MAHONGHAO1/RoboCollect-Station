@@ -4,6 +4,11 @@ import { App } from '../App';
 import { cockpitApi } from '../cockpit/api';
 import { StaticEdgeSimulator } from '../demo/StaticEdgeSimulator';
 import { announceEpisodeQC, playTrafficChime, speakFeedback } from './audioFeedback';
+import {
+  getHeatmapCellVisual,
+  getHeatmapLegendStops,
+  getTrafficLightPalette,
+} from './heatmapPalette';
 import type { CoverageSnapshot, EpisodeQCReport, WatchSnapshot } from './types';
 import { stationApi } from './watchApi';
 
@@ -260,5 +265,27 @@ describe('StationWorkstation, WatchWorkstation, stationApi, and Audio Feedback',
     speakFeedback('绿灯通过', 'zh');
     announceEpisodeQC('red', 'RED', 'en', { soundEnabled: true, voiceEnabled: true });
     expect(fakeOsc.start).toHaveBeenCalled();
+  });
+
+  it('derives chroma.js heatmap cells, legends, and traffic-light palettes for dark and light themes', () => {
+    for (const theme of ['dark', 'light'] as const) {
+      const empty = getHeatmapCellVisual(0, 5, theme, false);
+      const cold = getHeatmapCellVisual(0, 5, theme, true);
+      const mid = getHeatmapCellVisual(2, 5, theme, false);
+      const peak = getHeatmapCellVisual(5, 5, theme, true);
+      expect(empty.background).toMatch(/^rgba?\(/);
+      expect(cold.borderColor).not.toBe(empty.borderColor);
+      expect(mid.background).toMatch(/^rgba?\(/);
+      expect(peak.color).toMatch(/^#/);
+
+      const stops = getHeatmapLegendStops(theme);
+      expect(stops).toHaveLength(5);
+      for (const light of ['green', 'yellow', 'red'] as const) {
+        const pal = getTrafficLightPalette(light, theme);
+        expect(pal.badgeBg).toMatch(/^#/);
+        expect(pal.ink).toMatch(/^#/);
+        expect(pal.surface).toMatch(/^rgba?\(/);
+      }
+    }
   });
 });

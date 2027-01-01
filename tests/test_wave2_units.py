@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from robocollect.adapters.lerobot_robot.adapter import LeRobotHardwareAdapter
@@ -21,6 +23,7 @@ from robocollect.cli import main as cli_main
 from robocollect.engine.session import EdgeSessionController
 from robocollect.export import export_dataset_v3
 from robocollect.watch.loaders import EpisodeRef, detect_watch_format, load_episode_sample
+from robocollect.watch.v3_meta import _load_v3_tasks
 
 
 class _FakeCv2Capture:
@@ -138,6 +141,32 @@ def test_export_v3_filters_and_error_branches(tmp_path: Path) -> None:
     assert rep.ok is True
     assert rep.episodes_exported == 1
     assert rep.skipped_indices == [1]
+
+    # Verify v3.0 schema parity with official lerobot>=0.7 (clean info, quantiles, pandas task index)
+    v3_info = json.loads((out_filtered / "meta" / "info.json").read_text(encoding="utf-8"))
+    assert v3_info["codebase_version"] == "v3.0"
+    assert v3_info["splits"] == {"train": "0:1"}
+    for legacy_key in ("generator", "total_chunks", "total_videos"):
+        assert legacy_key not in v3_info
+
+    v3_stats = json.loads((out_filtered / "meta" / "stats.json").read_text(encoding="utf-8"))
+    for feat in ("observation.state", "action"):
+        for q_key in ("q01", "q10", "q50", "q90", "q99"):
+            assert q_key in v3_stats[feat]
+
+    tasks_tbl = pq.read_table(out_filtered / "meta" / "tasks.parquet")
+    pandas_meta = json.loads((tasks_tbl.schema.metadata or {})[b"pandas"].decode("utf-8"))
+    assert pandas_meta["index_columns"] == ["task"]
+    assert _load_v3_tasks(out_filtered) == {0: "filter_task"}
+
+    # Verify v3_meta reader also handles legacy __index_level_0__ tasks.parquet
+    legacy_root = tmp_path / "legacy_v3_tasks"
+    (legacy_root / "meta").mkdir(parents=True)
+    pq.write_table(
+        pa.table({"task_index": [0], "__index_level_0__": ["legacy_pick"]}),
+        legacy_root / "meta" / "tasks.parquet",
+    )
+    assert _load_v3_tasks(legacy_root) == {0: "legacy_pick"}
 
     # Refuses to overwrite existing directory unless overwrite=True
     rep_exists = export_dataset_v3(ds_dir, out_filtered, overwrite=False)
