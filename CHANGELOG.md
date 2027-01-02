@@ -5,20 +5,25 @@
 ## 未发布
 
 ### 新增
-- 新增数据集不变量校验器 `robocollect verify`，并将 `verify-chaos` 全场景接入校验门禁与独立验收测试。
-- 新增分级丢帧策略（`drop_policy`）：丢帧率 ≤1% 且连续缺口 ≤2 帧时补位并写入副文件审计，超限自动拒收并转入隔离区，避免时间戳与视频帧错位。
-- 新增六阶段防崩溃两阶段原子提交协议：`fsync` 落盘、WAL 幂等前滚恢复、启动孤儿文件清扫与增量 `sha256sums.json`（提交耗时不随数据集规模线性增长）。
+- **1 秒现场质检核（`robocollect/qc/`）**：零 `RoboData` 运行时依赖纯 NumPy 实现，每条落盘后秒级输出红/黄/绿灯与具体原因（同步丢帧、抽帧视觉黑屏/冻帧/遮挡/失焦/过欠曝、传感器飞点/卡死、发呆/抖动、覆盖贡献与动作冲突）。
+- **三级物理桌面 8×8 覆盖率导航**：支持末端 XY、SO-100/101 / Franka / ALOHA 内置轻量正运动学、底座扇区与网页 10 秒实时位姿标四角，直观标出冷区目标。
+- **零侵入伴侣监工模式（`robocollect watch <dir>`）**：100% 只读监听 `LeRobot v2.1`、`LeRobot v3.0` 分片与按条 `HDF5` 目录，内置文件稳定度守卫，质检账本与覆盖状态独立写入 `~/.cache/robocollect/watch/`。
+- **自管红灯暂存闸门（`REVIEW_PENDING`）**：写盘子进程两步握手（`staged -> commit/defer`），红灯默认拦截于暂存区支持 `←` 一键作废重录或 `Enter` 留痕强行放行。
+- **Wave 2 真机连续作业与标准导出**：新增可选 `lerobot_robot` 双路相机适配器、`robocollect shift` 连录循环与 writer 预启动、以及经 `verify` 门禁过滤导出标准 `LeRobotDataset v3.0` 的 `robocollect export --v3`（支持 `--exclude-red` / `--exclude-filled`）。
+- **数据集不变量校验与可靠性底座**：新增 `robocollect verify`、分级丢帧策略（`drop_policy`）、六阶段 `fsync` + WAL 两阶段防崩溃提交、启动孤儿清扫与增量 `sha256sums.json`。
 
 ### 调整与优化
-- 战略收敛：内置 MuJoCo 仿真与 3D 视口降级并冻结为零硬件演示沙盒与 CI 回归测试桩，停止作为仿真采集产线扩张；主线聚焦真机防崩溃工位（`v0.5`）及边录边检、空间覆盖率实时导航与零侵入目录监工伴侣模式（`v0.6`）。
-- 精简中英文 README 首屏叙事并统一写作口径；下游联动链接统一指向 `RoboData-Workbench`。
+- **工位前端重构与精修**：全新大字号 `StationWorkstation` / `WatchWorkstation` 首屏（含浏览器原生提示音与可选语音播报），接入 `motion` 弹簧微交互（遵循 `prefers-reduced-motion`）与 `chroma.js` Lab 感知 8×8 热力图色阶及图例；旧 3D 驾驶舱与 MuJoCo 仿真冻结移至 `--demo`。
+- **中英文 README 重写**：移除过时 3D 主卖点与模板腔，全面切换为真机 `robocollect watch` 实拍图、实测性能表、官方 `lerobot==0.7.1` 互操作记录与明确的已知限制说明。
+- **`[lerobot]` 与 `[formats]` 可选依赖组**：`pyproject.toml` 补齐 `formats`（`h5py`）与 `lerobot`（`lerobot + datasets + pandas`）依赖组并同步 `uv.lock`。
 
 ### 修复
-- 加固 `mcp_server` 边界：遥操控制硬限定仅允许仿真/合成适配器、定时录制改为 0.2s 短间隔轮询并遇隔离/停止自动早退、校验命令输出路径拦截 `..` 与 UNC 穿越。
-- CI 前端 E2E 任务补装 `[camera]` 可选依赖；未安装 OpenCV 时相机接口返回 `HTTP 503` 而非抛出未捕获异常。
+- **官方 `lerobot==0.7.1` v3.0 兼容修复**：`export --v3` 写入带标准 `pandas` 命名索引元数据的 `meta/tasks.parquet`（避免官方 `LeRobotDataset` 读出数字任务名）、剔除 v2.1 残留字段消除 `DatasetInfo` 告警、补齐 `meta/stats.json` `q01..q99` 分位数，并兼容读取历史 `__index_level_0__` 任务表。
+- **真实 SO-100 / v3.0 / ALOHA 阈值校准**：新增关节角度/弧度自动量纲识别（修复 50/50 角度制飞点误报）、同阶段时间窗动作冲突检测（修复往返抓取误报）以及最大像素差冻帧判定（修复广角镜头误报）。
+- **伴侣模式与导出边界修复**：修复伴侣轮询并发重复记账、v3.0 视频按时间戳切片抽帧、`export --exclude-filled` 列表兼容、`mcp_server` 安全边界与未装 OpenCV 时返回 `HTTP 503`。
 
 ### 移除
-- 删去 README 冗余的免责段落与堆叠括号说明。
+- 删去 README 过时的 3D 数字孪生首屏叙事与冗余堆叠说明。
 
 ## v0.4.1（2026-12-16）
 

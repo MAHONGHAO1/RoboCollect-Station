@@ -145,6 +145,14 @@ class ShiftLoopRunner:
             time.sleep(self._cfg.poll_interval_s)
         return prewarmed, True
 
+    def _pop_boundary_cmd(self) -> ShiftCommand | None:
+        while True:
+            late = self._drain_cmd()
+            if late is None:
+                return None
+            if late in (ShiftCommand.DISCARD_RETRY, ShiftCommand.STOP_SHIFT):
+                return late
+
     def _run_one_episode(
         self, report: ShiftLoopReport, prewarmed: IsolatedWriterHandle | None
     ) -> bool:
@@ -158,6 +166,8 @@ class ShiftLoopRunner:
 
         cmd = self._wait_episode_window()
         res = self._ctrl.stop_recording()
+        if cmd is None:
+            cmd = self._pop_boundary_cmd()
 
         if cmd == ShiftCommand.DISCARD_RETRY:
             if self._ctrl.state == SessionState.REVIEW_PENDING:

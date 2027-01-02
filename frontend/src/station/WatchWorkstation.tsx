@@ -1,12 +1,20 @@
 import { Eye, Moon, RefreshCw, ShieldCheck, Sun, Volume2, VolumeX } from 'lucide-react';
+import { motion, MotionConfig } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { pickText, type Lang } from '../cockpit/i18n';
 import { announceEpisodeQC } from './audioFeedback';
 import { CameraWallCard } from './CameraWallCard';
 import { CoverageHeatmapCard } from './CoverageHeatmapCard';
+import { BUTTON_HOVER, BUTTON_TAP, SPRING_TACTILE } from './motionPresets';
 import { TrafficLightHero } from './TrafficLightHero';
-import type { DeskBoundsInput, WatchSnapshot } from './types';
+import type { DeskBoundsInput, EpisodeQCReport, WatchSnapshot } from './types';
 import { stationApi } from './watchApi';
+
+const DOT_COLOR: Record<EpisodeQCReport['light'], string> = {
+  green: 'var(--ok)',
+  yellow: 'var(--warn)',
+  red: 'var(--danger)',
+};
 
 export function WatchWorkstation() {
   const [lang, setLang] = useState<Lang>('zh');
@@ -92,151 +100,187 @@ export function WatchWorkstation() {
   }
 
   return (
-    <div
-      data-testid="watch-workstation"
-      className="h-full flex flex-col overflow-hidden"
-      style={{ background: 'var(--bg-canvas)' }}
-    >
-      <header
-        className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
-        style={{ background: 'var(--bg-panel)', borderColor: 'var(--border-subtle)' }}
+    <MotionConfig reducedMotion="user">
+      <div
+        data-testid="watch-workstation"
+        className="h-full flex flex-col overflow-hidden"
+        style={{ background: 'var(--bg-canvas)' }}
       >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <Eye className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
-          <span className="font-semibold text-sm">RoboCollect Watch</span>
-          <span
-            data-testid="watch-readonly-badge"
-            className="text-[11px] px-2 py-0.5 rounded-md border flex items-center gap-1"
-            style={{ borderColor: '#10b981', color: '#34d399' }}
-          >
-            <ShieldCheck className="w-3 h-3" />
-            {pickText(lang, '原目录 100% 只读', '100% Read-Only')}
-          </span>
-          <span className="mono text-xs truncate max-w-[360px]" style={{ color: 'var(--fg-muted)' }}>
-            {snap.watch_dir} ({snap.detected_format})
-          </span>
-        </div>
+        <header
+          className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
+          style={{ background: 'var(--bg-panel)', borderColor: 'var(--border-subtle)' }}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Eye className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+            <span className="font-semibold text-sm">RoboCollect Watch</span>
+            <span
+              data-testid="watch-readonly-badge"
+              className="text-[11px] px-2 py-0.5 rounded-md border flex items-center gap-1"
+              style={{ borderColor: 'var(--ok)', color: 'var(--ok)', background: 'var(--ok-soft)' }}
+            >
+              <ShieldCheck className="w-3 h-3" />
+              {pickText(lang, '原目录 100% 只读', '100% Read-Only')}
+            </span>
+            <span
+              title={snap.watch_dir}
+              className="mono text-xs truncate max-w-[320px]"
+              style={{ color: 'var(--fg-muted)' }}
+            >
+              {snap.watch_dir.split(/[/\\]/).filter(Boolean).slice(-2).join('/')} ({snap.detected_format})
+            </span>
+          </div>
 
-        <div className="flex items-center gap-2 text-xs">
-          <span className="mono tabular-nums px-2 py-1 rounded-md border" style={{ borderColor: 'var(--border-subtle)' }}>
-            🟢 {snap.counts.green} · 🟡 {snap.counts.yellow} · 🔴 {snap.counts.red}
-          </span>
-          <button
-            type="button"
-            data-testid="watch-poll-btn"
-            disabled={busy}
-            onClick={() => void handlePoll()}
-            className="px-2.5 py-1 rounded-md border flex items-center gap-1 cursor-pointer"
-            style={{ borderColor: 'var(--border-subtle)', color: 'var(--fg-primary)' }}
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            {pickText(lang, '立即扫描', 'Scan Now')}
-          </button>
-          <button
-            type="button"
-            aria-label="Toggle sound"
-            onClick={() => setSoundEnabled((v) => !v)}
-            className="px-2 py-1 rounded-md border flex items-center gap-1 cursor-pointer"
-            style={{ borderColor: 'var(--border-subtle)', color: soundEnabled ? 'var(--fg-primary)' : 'var(--fg-muted)' }}
-          >
-            {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => setVoiceEnabled((v) => !v)}
-            className="px-2 py-1 rounded-md border text-[11px] cursor-pointer"
-            style={{ borderColor: voiceEnabled ? 'var(--accent)' : 'var(--border-subtle)' }}
-          >
-            {pickText(lang, voiceEnabled ? '语音开' : '语音关', voiceEnabled ? 'Voice On' : 'Voice Off')}
-          </button>
-          <button
-            type="button"
-            aria-label="Toggle theme"
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-            className="p-1.5 rounded-md border cursor-pointer"
-            style={{ borderColor: 'var(--border-subtle)' }}
-          >
-            {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-          </button>
-          <button
-            type="button"
-            aria-label="Toggle language"
-            onClick={() => setLang((l) => (l === 'zh' ? 'en' : 'zh'))}
-            className="px-2 py-1 rounded-md border mono cursor-pointer"
-            style={{ borderColor: 'var(--border-subtle)' }}
-          >
-            {lang === 'zh' ? 'EN' : '中'}
-          </button>
-        </div>
-      </header>
+          <div className="flex items-center gap-2 text-xs">
+            <div
+              className="mono tabular-nums px-2.5 py-1 rounded-md border flex items-center gap-2.5"
+              style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-elevated)' }}
+            >
+              {(['green', 'yellow', 'red'] as const).map((k) => (
+                <span key={k} className="inline-flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full inline-block" style={{ background: DOT_COLOR[k] }} />
+                  <span>{snap.counts[k]}</span>
+                </span>
+              ))}
+            </div>
+            <motion.button
+              type="button"
+              data-testid="watch-poll-btn"
+              disabled={busy}
+              whileTap={BUTTON_TAP}
+              whileHover={BUTTON_HOVER}
+              transition={SPRING_TACTILE}
+              onClick={() => void handlePoll()}
+              className="px-2.5 py-1 rounded-md border flex items-center gap-1 cursor-pointer"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--fg-primary)' }}
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              {pickText(lang, '立即扫描', 'Scan Now')}
+            </motion.button>
+            <motion.button
+              type="button"
+              aria-label="Toggle sound"
+              whileTap={BUTTON_TAP}
+              transition={SPRING_TACTILE}
+              onClick={() => setSoundEnabled((v) => !v)}
+              className="px-2 py-1 rounded-md border flex items-center gap-1 cursor-pointer"
+              style={{ borderColor: 'var(--border-subtle)', color: soundEnabled ? 'var(--fg-primary)' : 'var(--fg-muted)' }}
+            >
+              {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+            </motion.button>
+            <motion.button
+              type="button"
+              whileTap={BUTTON_TAP}
+              transition={SPRING_TACTILE}
+              onClick={() => setVoiceEnabled((v) => !v)}
+              className="px-2 py-1 rounded-md border text-[11px] cursor-pointer"
+              style={{ borderColor: voiceEnabled ? 'var(--accent)' : 'var(--border-subtle)' }}
+            >
+              {pickText(lang, voiceEnabled ? '语音开' : '语音关', voiceEnabled ? 'Voice On' : 'Voice Off')}
+            </motion.button>
+            <motion.button
+              type="button"
+              aria-label="Toggle theme"
+              whileTap={BUTTON_TAP}
+              transition={SPRING_TACTILE}
+              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+              className="p-1.5 rounded-md border cursor-pointer"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            </motion.button>
+            <motion.button
+              type="button"
+              aria-label="Toggle language"
+              whileTap={BUTTON_TAP}
+              transition={SPRING_TACTILE}
+              onClick={() => setLang((l) => (l === 'zh' ? 'en' : 'zh'))}
+              className="px-2 py-1 rounded-md border mono cursor-pointer"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              {lang === 'zh' ? 'EN' : '中'}
+            </motion.button>
+          </div>
+        </header>
 
-      {errorMsg && (
-        <div role="alert" className="px-4 py-1.5 text-xs border-b" style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}>
-          {errorMsg}
-        </div>
-      )}
+        {errorMsg && (
+          <div role="alert" className="px-4 py-1.5 text-xs border-b" style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}>
+            {errorMsg}
+          </div>
+        )}
 
-      <main className="flex-1 min-h-0 p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 overflow-y-auto">
-        <div className="lg:col-span-8 flex flex-col gap-4 min-h-0">
-          <TrafficLightHero
-            lang={lang}
-            report={snap.latest_report}
-            reviewPending={false}
-            busy={busy}
-            watcherStatus={snap.watcher_status}
-          />
-          <CameraWallCard
-            lang={lang}
-            cameras={[]}
-            frames={snap.preview_frames}
-            subtitle={pickText(lang, '最新一集抽样关键帧', 'Latest episode keyframe preview')}
-          />
-        </div>
+        <main className="flex-1 min-h-0 p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 overflow-y-auto">
+          <div className="lg:col-span-8 flex flex-col gap-4 min-h-0">
+            <TrafficLightHero
+              lang={lang}
+              theme={theme}
+              report={snap.latest_report}
+              reviewPending={false}
+              busy={busy}
+              watcherStatus={snap.watcher_status}
+            />
+            <CameraWallCard
+              lang={lang}
+              cameras={[]}
+              frames={snap.preview_frames}
+              subtitle={pickText(lang, '最新一集抽样关键帧', 'Latest episode keyframe preview')}
+            />
+          </div>
 
-        <aside className="lg:col-span-4 flex flex-col gap-4 min-h-0">
-          <CoverageHeatmapCard
-            lang={lang}
-            coverage={snap.coverage}
-            deskBounds={snap.desk_bounds}
-            busy={busy}
-            onCalibrateCorners={(b) => void handleCalibrate(b)}
-            onResetCoverage={() => void handleReset()}
-          />
+          <aside className="lg:col-span-4 flex flex-col gap-4 min-h-0">
+            <CoverageHeatmapCard
+              lang={lang}
+              theme={theme}
+              coverage={snap.coverage}
+              deskBounds={snap.desk_bounds}
+              busy={busy}
+              onCalibrateCorners={(b) => void handleCalibrate(b)}
+              onResetCoverage={() => void handleReset()}
+            />
 
-          <section
-            className="rounded-xl border p-4 flex flex-col gap-2 flex-1 min-h-[180px] overflow-y-auto"
-            style={{ background: 'var(--bg-panel)', borderColor: 'var(--border-subtle)' }}
-          >
-            <h3 className="text-sm font-semibold" style={{ color: 'var(--fg-primary)' }}>
-              {pickText(lang, `旁路质检账本 (${snap.ledger.length})`, `QC Ledger (${snap.ledger.length})`)}
-            </h3>
-            {snap.ledger.length === 0 ? (
-              <p className="text-xs" style={{ color: 'var(--fg-muted)' }}>
-                {pickText(lang, '暂无记录，外部录包器落盘新轨迹后会自动出现。', 'No records yet — new episodes will appear automatically.')}
-              </p>
-            ) : (
-              <div className="flex flex-col gap-1.5">
-                {[...snap.ledger].reverse().slice(0, 15).map((item) => (
-                  <div
-                    key={`${item.episode_index}-${item.evaluated_at_iso}`}
-                    data-testid={`watch-ledger-ep-${item.episode_index}`}
-                    className="rounded-lg border px-2.5 py-1.5 text-xs flex items-center justify-between gap-2"
-                    style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
-                  >
-                    <span className="truncate">
-                      {item.light === 'green' ? '🟢' : item.light === 'yellow' ? '🟡' : '🔴'} #{item.episode_index}{' '}
-                      {lang === 'zh' ? item.headline_zh : item.headline_en}
-                    </span>
-                    <span className="mono tabular-nums shrink-0" style={{ color: 'var(--fg-muted)' }}>
-                      {item.score}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        </aside>
-      </main>
-    </div>
+            <section
+              className="rounded-xl border p-4 flex flex-col gap-2 flex-1 min-h-[180px] overflow-y-auto"
+              style={{ background: 'var(--bg-panel)', borderColor: 'var(--border-subtle)' }}
+            >
+              <h3 className="text-sm font-semibold" style={{ color: 'var(--fg-primary)' }}>
+                {pickText(lang, `旁路质检账本 (${snap.ledger.length})`, `QC Ledger (${snap.ledger.length})`)}
+              </h3>
+              {snap.ledger.length === 0 ? (
+                <p className="text-xs" style={{ color: 'var(--fg-muted)' }}>
+                  {pickText(lang, '暂无记录，外部录包器落盘新轨迹后会自动出现。', 'No records yet — new episodes will appear automatically.')}
+                </p>
+              ) : (
+                <div className="flex flex-col gap-1.5">
+                  {[...snap.ledger].reverse().slice(0, 15).map((item) => (
+                    <motion.div
+                      key={`${item.episode_index}-${item.evaluated_at_iso}`}
+                      data-testid={`watch-ledger-ep-${item.episode_index}`}
+                      initial={{ opacity: 0, x: -4 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={SPRING_TACTILE}
+                      className="rounded-lg border px-2.5 py-1.5 text-xs flex items-center justify-between gap-2"
+                      style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+                    >
+                      <span className="truncate inline-flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ background: DOT_COLOR[item.light] }}
+                        />
+                        <span className="mono shrink-0" style={{ color: 'var(--fg-secondary)' }}>
+                          #{item.episode_index}
+                        </span>
+                        <span className="truncate">{lang === 'zh' ? item.headline_zh : item.headline_en}</span>
+                      </span>
+                      <span className="mono tabular-nums shrink-0 font-semibold" style={{ color: DOT_COLOR[item.light] }}>
+                        {item.score}
+                      </span>
+                    </motion.div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </aside>
+        </main>
+      </div>
+    </MotionConfig>
   );
 }

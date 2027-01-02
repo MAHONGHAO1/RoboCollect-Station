@@ -1,182 +1,163 @@
 # RoboCollect Station
 
-**边缘多臂数采引擎：录前 8 项体检、写盘隔离防 OOM、崩溃原子隔离与可选双 MCP 编排。**
+**面向真机遥操的防崩溃数采工位与 1 秒现场质检伴侣（LeRobot / HDF5）。**
 
 **简体中文（默认）** | [English](README.en.md) | [架构设计](docs/ARCHITECTURE.md) | [质量红线](CONSTRAINTS.md) | [更新日志](CHANGELOG.md)
 
 [![CI](https://github.com/MAHONGHAO1/RoboCollect-Station/actions/workflows/tests.yml/badge.svg)](https://github.com/MAHONGHAO1/RoboCollect-Station/actions/workflows/tests.yml)
 [![Python 3.10–3.12](https://img.shields.io/badge/python-3.10--3.12-blue.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![MCP Ready](https://img.shields.io/badge/MCP-8%20Tools%20%7C%20Ops%20Only-4338ca.svg)](#四可选低频编排控制面双-mcp-串联巡检回归与质检)
-[![Sister Project](https://img.shields.io/badge/Downstream-RoboData%20Workbench-059669.svg)](https://github.com/MAHONGHAO1/RoboData-Workbench)
-[![在线交互沙盒](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages%203D-0ea5e9.svg)](https://mahonghao1.github.io/RoboCollect-Station/)
+[![Downstream](https://img.shields.io/badge/Downstream-RoboData%20Workbench-059669.svg)](https://github.com/MAHONGHAO1/RoboData-Workbench)
 
-RoboCollect Station 是面向具身智能**真机边缘数采**的防崩溃工位控制面（已发布 `v0.4.1`，`main` 已合入 `v0.5` 可靠性底座），与下游 **[RoboData Workbench](https://github.com/MAHONGHAO1/RoboData-Workbench)** 共享暗黑工作站视觉体系，组成「录前体检与手眼标定 → 边缘防崩溃落盘与现场质检 → 跨源清洗修复、3×3 预标注与 LeRobot v3.0 导出」完整链路。
+连续录几百条真机遥操数据时，最常见的返工不是“没录上”，而是**收工后才发现镜头被遮挡、帧率掉拍、数据全挤在桌面同一角，或者中途崩溃把整块 Parquet 写坏**。
 
-> **定位与边界（战略收敛）**：本项目全力聚焦**真机防崩溃采集与采集现场实时质检**，不与 Isaac Lab / RoboTwin 等平台竞争仿真数据生成。内置的三款 DeepMind `mujoco_menagerie` 机械臂（Franka Emika Panda、SO-ARM100、ALOHA 2 双臂）与 Three.js 3D 视口**仅作为零硬件体验沙盒与 CI 自动化回归测试桩**（功能冻结）。高频遥操与实时采集全程运行在本地确定性状态机中，绝不把大模型放进实时伺服控制环；内置 MCP Server 仅服务于低频运维编排（盘前巡检、混沌回归与盘后交接）。
+RoboCollect Station 提供两条互补用法：
 
-![RoboCollect Station 实机全链路演示](docs/assets/robocollect-cockpit-demo.gif)
-*14 秒录屏：Franka Emika Panda 双摄加载与 8 项班前体检 → 落盘 LeRobot v2.1 及标定同步副文件 → 调用 `RoboData` 质检通过 → 切换 14-DOF ALOHA 2 双臂三摄 → 注入 C3 写盘强杀进入 `QUARANTINED` → 一键隔离恢复，已提交剧集保持完好。*
+1. **零侵入伴侣监工（`robocollect watch`）**：不改你现有的录包脚本，以 **100% 只读** 方式监听 `LeRobot v2.1 / v3.0` 或按条落盘的 `HDF5` 目录，每条落盘后秒级亮出红/黄/绿灯、给出具体扣分原因，并在 8×8 物理桌面热力图上标出下一条该把物体摆到哪里。
+2. **防崩溃自管工位（`robocollect serve` / `shift` / `export --v3`）**：8 项班前体检门禁、独立写盘子进程与有界队列、六阶段 `fsync` + WAL 原子提交、红灯暂存拦截（`REVIEW_PENDING`），收工后经 `robocollect verify` 校验导出标准 `LeRobotDataset v3.0`。
 
-> **最新 `main` 可靠性底座升级**：新增 `robocollect verify` 数据集不变量校验器；分级丢帧补位与超限自动隔离，消除慢盘背压下时间戳与视频帧错位；六阶段 `fsync` + WAL 两阶段防崩溃提交、幂等前滚恢复、启动孤儿清扫与增量 `sha256sums.json`；叠加 `v0.4.1` 多流软同步 `meta/sync_audit.jsonl`、Eye-to-Hand/Eye-in-Hand `AX=XB` 标定与 8 项体检 `HTTP 409` 硬门禁。
+![RoboCollect Watch 监听真实 SO-100 50 条物理采集数据](docs/assets/watch-real-so100-dark.png)
+*真实物理 SO-100 数据集 `so100_sweet_pick`（50 条真机轨迹、含 39 段实拍视频，图中为第 49 集俯拍画面）伴侣监工实拍：49 绿 / 1 黄 / 0 红（0% 红灯误报），内置正运动学还原 66% 桌面覆盖热力图并标出左后角冷区（红框 ★），单条质检 16 ms，原目录 0 字节改动。*
+
+---
+
+## 快速开始
+
+> 当前 PyPI 稳定包仍为 `v0.4.1`；`v0.5.0` 发版后 PyPI wheel 会内置预编译前端静态包。发版前从 `main` 体验时：**纯 CLI 模式**可直接 `pip install git+...`（无需 Node.js）；**浏览器看板模式**（`watch` / `serve`）需克隆仓库并构建一次前端产物（`robocollect/_frontend_dist/` 不入 Git，仅在 release 时打包）。
+
+### 1. 伴侣监工模式（保留现有录包器，原目录绝对只读）
+
+**纯终端只读监工（无需 Node.js，一行安装）：**
 
 ```bash
-# 零硬件体验驾驶舱
-pip install "robocollect-station[web]"
-robocollect serve
+pip install "robocollect-station @ git+https://github.com/MAHONGHAO1/RoboCollect-Station.git"
+# 监听按条 HDF5 目录时改为 robocollect-station[formats]
+robocollect watch ./path/to/your_dataset --headless
+```
 
-# 附加三臂 MuJoCo 物理仿真与官方 MCP Server
-pip install "robocollect-station[web,sim,mcp]"
-robocollect mcp
+**浏览器实时看板（红绿灯 + 8×8 热力图 + 抽帧预览）：**
+
+```bash
+git clone https://github.com/MAHONGHAO1/RoboCollect-Station.git
+cd RoboCollect-Station
+pip install -e ".[web]"   # 监听 HDF5 目录改为 ".[web,formats]"
+cd frontend && npm ci && npm run build && cd ..
+python scripts/sync_frontend_dist.py
+robocollect watch ./path/to/your_dataset
+```
+
+所有质检账本与覆盖率缓存默认写入 `~/.cache/robocollect/watch/<hash>/`，绝不修改、重命名或删除被监听目录中的任何文件。
+
+### 2. 防崩溃工位采集与校验导出
+
+```bash
+# 接上面源码目录，补装 USB 相机与官方 LeRobot 适配/校验依赖
+pip install -e ".[web,camera,lerobot]"
+
+# 启动工位看板（默认端口 8764；Web 快捷键 Space / ← / Enter 全平台通用）
+robocollect serve --output-dir ./shift_run
+
+# 或命令行连续作业循环（无需前端构建，含 writer 预启动；CLI 终端按键目前仅 Windows 生效）
+robocollect shift --output-dir ./shift_run --task "pick_cup"
+
+# 收工前做不变量校验，并过滤红灯轨迹导出标准 LeRobot v3.0
+robocollect verify ./shift_run --json
+robocollect export ./shift_run -o ./shift_v3 --v3 --exclude-red --json
 ```
 
 <details>
-<summary>展开：分层依赖安装与纯命令行验证</summary>
+<summary>全部可选依赖组与源码安装</summary>
 
-核心 CLI 仅依赖 `numpy`、`pyarrow`、`av`、`pillow` 与 `psutil`：
-
-```bash
-pip install robocollect-station
-pip install "robocollect-station[web]"
-pip install "robocollect-station[web,camera]"
-pip install "robocollect-station[web,sim]"
-pip install "robocollect-station[mcp]"
-```
+核心 CLI 仅依赖 `numpy`、`pyarrow`、`av`、`pillow`、`psutil`（零 `RoboData` 运行时依赖）；本地克隆仓库后可用 `pip install -e ".[<extra>]"` 或 `uv sync --extra <extra>`（若启用 `[web]` 浏览器界面，请先执行一次 `cd frontend && npm ci && npm run build && cd .. && python scripts/sync_frontend_dist.py`）：
 
 ```bash
-robocollect doctor --json
-robocollect verify-chaos --json
-robocollect bench --duration 30 --fps 30 --width 640 --height 480
-robocollect record --adapter mujoco_arm --env-id franka_panda --duration 3 --output-dir ./demo_panda
+pip install -e .                      # 纯核心 CLI：record / verify / export / bench / verify-chaos
+pip install -e ".[web]"               # FastAPI + 工位/监工前端看板
+pip install -e ".[web,camera]"        # 附加 OpenCV USB 摄像头异步采集
+pip install -e ".[web,formats]"       # 附加 h5py，支持监听按条 HDF5 目录
+pip install -e ".[web,lerobot]"       # 附加 lerobot + datasets + pandas（真机适配与 v3 官方加载校验）
+pip install -e ".[web,sim]"           # 可选零硬件 MuJoCo 演示沙盒（robocollect serve --demo）
+pip install -e ".[mcp]"               # 可选低频运维 MCP Server（8 工具）
 ```
-
-`launchers/` 内置 Windows `.bat` 与 macOS `.command` 双击启动脚本。
 
 </details>
 
 ---
 
-## 一、与常规采集脚本的对比
+## 核心能力
 
-工位连续录几百条轨迹时，常见问题集中在录前漏检、慢盘 OOM、写盘强退污染已有数据，以及改代码后缺乏故障回归手段：
+### 1. 1 秒 5 项现场质检与红灯闸门
 
-| 维度 | 自写采集脚本 | ROS 2 `rosbag2` | 入门遥操向导 | **RoboCollect Station · MIT** |
-| :--- | :--- | :--- | :--- | :--- |
-| **班前门禁** | 人工目视 | 无硬件门禁 | 基础连接检查 | **8 项体检绑定配置指纹，未过拦截 `HTTP 409`** |
-| **写盘隔离** | 单进程同步写 | 无帧级背压控制面 | 无隔离写盘控制面 | **独立 `spawn` 写盘进程 + 64 帧有界队列** |
-| **崩溃保护** | 残文件污染目录 | 易留损坏包 | 元数据易失配 | **Staging + `wal.json` 原子提交，崩溃进隔离区** |
-| **故障回归** | 无 | 手工模拟 | 无内置回归 | **内置 `C1–C6` 混沌沙盒与稳态压测** |
-| **扩展架构** | 耦合硬件 | 强绑 ROS | 耦合特定设备 | **四层 `entry_points` 插件 + AST 守卫 + 文件 `<=300` 行** |
-| **Agent 协同** | 无 | 无 | 无 | **`robocollect mcp` 8 工具直连 `robodata mcp` 12 工具** |
+每条轨迹落盘后在纯 CPU 上完成 5 项确定性检查，配合浏览器原生提示音与可选语音播报：
 
----
+- **同步与完整性**：丢帧率、连续缺口、帧数过短、多路相机时间戳偏移。
+- **抽帧视觉检查**：黑屏、冻帧（最大像素差抗广角误报）、镜头大面积遮挡、明显失焦与严重过曝/欠曝。
+- **传感器信号**：NaN/Inf、自动识别弧度/角度量纲的关节飞点、关节长时间卡死。
+- **示教运动质量**：首尾发呆占比、轨中明显停顿、剧烈高频抖动。
+- **批次覆盖与冲突**：新增 8×8 桌面覆盖贡献、同阶段同位姿多模态动作相反冲突预警。
 
-## 二、四层架构与工程机制
+自管录包触发红灯时进入 `REVIEW_PENDING` 暂存态，正式数据集保持未污染；操作员可按 `←` 一键作废重录，或填写原因按 `Enter` 人工强行放行并写入旁路审计账本。
 
-![RoboCollect Station × RoboData Workbench 系统架构与双 MCP 协同全景图](docs/assets/robocollect-architecture.png)
+### 2. 三级物理桌面覆盖率导航（8×8）
 
-1. **8 项班前体检门禁 `preflight/`**：校验适配器探活、高精度单调时钟、无软链可写目录、磁盘余量、PyAV H.264 编解码回环、帧率预算、时间同步与手眼标定状态；配置指纹按硬件与输出参数计算，切换任务描述无需重检。
-2. **独立写盘子进程与原子提交 `engine/` + `sinks/`**：主进程负责采样、状态机与预览；视频编码、Parquet 与校验清单在独立子进程流式写入 `.robocollect_staging/<run_id>/`，停录后加锁原子提升，崩溃自动转入 `QUARANTINED`。
-3. **混沌故障注入 `faults/`**：支持 `C1` 相机断连自愈、`C2` 慢盘背压、`C3` 写盘 `SIGKILL` 隔离、`C4` 低磁盘拦截、`C5` 注入时钟跳变与毛刺供下游质检联调、`C6` 末集原子撤销。
-4. **插件扩展 `examples/`**：通过 `importlib.metadata.entry_points` 挂载自定义硬件与存储，附可运行示例 [custom_adapter_plugin.py](examples/custom_adapter_plugin.py) 与 [custom_jsonl_sink.py](examples/custom_jsonl_sink.py)，详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
-5. **自动化质量契约 [CONSTRAINTS.md](CONSTRAINTS.md)**：[test_architecture_constraints.py](tests/test_architecture_constraints.py) 在 CI 中校验单文件 `<=300` 行、`C901 <= 10`、`mypy` 56 文件零错、`vulture` 零死代码及依赖方向。
+拒绝向采数员展示难以理解的抽象降维图，按数据条件自动落到物理桌面坐标：
 
----
+1. **自带末端 XY 坐标**：直接投影到 8×8 桌面网格。
+2. **主流臂内置轻量正运动学**：无末端坐标时自动识别 SO-100/101、Franka、ALOHA 关节角（自动兼容角度制/弧度制与带前缀通道名）计算桌面落点。
+3. **未知机械臂**：提供底座朝向/伸展扇区视图，并支持在看板里直接读取机械臂实时位姿完成 **10 秒标四角** 桌面边界标定。
 
-## 三、30 秒持续压测与联调实测
+![RoboCollect Station 自管工位界面](docs/assets/station-workstation-dark.png)
+*自管工位模式：顶部 8 项班前体检门禁，左侧大字红绿灯与多路相机墙，右侧基于 `chroma.js` Lab 感知色阶的 8×8 桌面覆盖导航、录制控制与混沌故障测试开关。*
 
-![RoboCollect Station 30 秒持续压测与优化前后实测对比图](docs/assets/robocollect-bench-30s.png)
+### 3. 防崩溃写入与 `LeRobot v3.0` 导出链路
 
-测试环境：Windows 11，Python 3.12.16，双路 `640×480 @ 30 Hz`，12-DOF：
-
-| 指标 | 优化前 10 s 基线 | **30 s 持续实测** | 门禁 |
-| :--- | ---: | ---: | :--- |
-| 写入帧 / 丢帧 | 275 / 25 | **901 / 0** | 0 丢帧 |
-| 稳态帧率 | 27.49 Hz | **30.02 Hz** | 30.0 Hz |
-| IPC 队列峰值 | 64 | **1** | < 64 |
-| 单步延迟 P50 / P95 / P99 | 0.89 / 1.52 / 3.02 ms | **1.33 / 4.31 / 5.70 ms** | P99 < 33.3 ms |
-| 主进程 RSS 峰值 | 181.28 MB | **67.19 MB** | 有界 |
-| 写盘子进程 RSS 峰值 | 83.09 MB | **86.68 MB** | 净增 +0.18 MB |
-
-- **三款 MuJoCo 机械臂**：Franka Panda 抓取精度 `0.9 mm`、SO-ARM100 精度 `0.5 mm`、ALOHA 2 双臂 14-DOF 三摄协同，附离线程序化 MJCF 回退方案。
-- **质量门禁实测**：Ruff / mypy / vulture 全零，Pytest `29/29`，`verify-chaos` `6/6`，Vitest `6/6`，Playwright Chrome E2E `3/3`。
+- **写盘进程隔离**：主进程只做采样、状态机与预览；H.264 编码、Parquet 写入与校验和计算在独立 `spawn` 子进程内通过 64 帧有界队列运行。
+- **分级丢帧策略**：丢帧率 `<= 1%` 且连续缺口 `<= 2` 帧时补位并写入 `meta/sync_audit.jsonl`；超限自动拒收隔离，杜绝时间戳与视频帧错位。
+- **六阶段原子提交**：先写 `.robocollect_staging/<run_id>/` + `fsync` + `wal.json`，停录后加锁原子提升并更新增量 `sha256sums.json`；写盘崩溃自动转入 `QUARANTINED`，启动自动幂等前滚与孤儿清扫。
+- **官方 `LeRobot v3.0` 导出**：`robocollect export --v3` 先跑 `robocollect verify` 门禁，支持 `--exclude-red` / `--exclude-filled` 过滤，输出带 `q01..q99` 分位数与标准 pandas 索引 `meta/tasks.parquet` 的 v3.0 数据集，装有 `lerobot` 时自动跑官方 `LeRobotDataset` 加载校验。
 
 ---
 
-## 四、可选低频编排控制面（双 MCP 串联巡检、回归与质检）
+## 实测数据（全部本地真实复跑，无估算）
 
-工位现场录包走低延迟物理手柄/操作台与确定性状态机；**MCP 并非用于替代操作员手动遥操**，而是作为可选的低频自动化编排接口，同时挂载 `robocollect mcp` 与 `robodata mcp` 来串联盘前巡检、无人值守混沌回归、仿真批量采样以及盘后质检导出：
+### 1. 真实公开数据集 `robocollect watch` 校准结果（57 条真实轨迹）
 
-```json
-{
-  "mcpServers": {
-    "robocollect": { "command": "robocollect", "args": ["mcp"] },
-    "robodata": { "command": "robodata", "args": ["mcp"] }
-  }
-}
-```
+| 数据集 | 格式与硬件 | 轨迹数 | 绿 / 黄 / 红 | 实测表现 |
+| :--- | :--- | ---: | :---: | :--- |
+| `so100_sweet_pick` | LeRobot v2.1 · 真机 SO-100（角度制） | 50 | **49 / 1 / 0** | **0% 红灯误报**，39 段真视频 0 视觉误报，内置 FK 还原 **66%** 桌面覆盖，原目录 **0 字节改动** |
+| `wuji_lerobot_v3` | LeRobot v3.0 分片 | 2 | **2 / 0 / 0** | 100% 绿灯，正确解析 v3.0 片段时间戳与任务名 |
+| `aloha` | 按条 HDF5 · 真人遥操 | 5 | **5 / 0 / 0** | 100% 绿灯，无误杀 |
 
-先启动 `robocollect serve` 再传入 `["mcp", "--attach", "http://127.0.0.1:8764"]`，Agent 操作会实时同步到浏览器驾驶舱。
+### 2. 官方 `lerobot==0.7.1` 真实互操作实测（Windows 11, Python 3.12, PyTorch CPU）
 
-<details>
-<summary>展开：8 个 MCP 工具与双 MCP stdio 联调记录</summary>
-
-| 工具名 | 权限 | 职责 |
+| 实测项 | 实测结果 | 关键观察 |
 | :--- | :--- | :--- |
-| `get_session_status` | `readOnly` | 查看状态机、适配器、体检与隔离记录 |
-| `list_capabilities` | `readOnly` | 列出已装扩展、适配器与下游 CLI |
-| `configure_session` | `mutate` | 切换适配器、仿真环境、帧率与任务文案 |
-| `run_preflight` | `idempotent` | 运行 8 项班前体检 |
-| `record_episode` | `mutate` | 定长或手动启停录制并原子提交 |
-| `chaos_control` | `destructive` | 控制 C1–C5 开关或触发 C3 强杀，需 `confirm=True` |
-| `recover_or_discard` | `destructive` | 隔离恢复或撤销末集，需 `confirm=True` |
-| `run_verification` | `readOnly` | 运行混沌回归或稳态压测 |
+| `robocollect export --v3` → 官方 `LeRobotDataset` 加载 | **通过（0 告警）** | `official_loader_checked=true`、`official_loader_passed=true`；精确还原自然语言 `sample["task"]`、`observation.images.*` 形状 `[3, 240, 320]` 与 `q01..q99` 分位数 |
+| 官方 `DataLoader` + 1 步 PyTorch 训练 | **通过** | 真实前向/反向/参数更新无报错（`loss=0.267`，Windows 缺少系统 FFmpeg DLL 时 `torchcodec` 自动回退 `pyav`） |
+| 监听运行中的 `lerobot==0.7.1`（默认配置） | **0 崩溃，切为 `awaiting_flush`** | `DatasetWriter` 在触发 `100 MB` 切分或调用 `finalize()` 前不写 Parquet Footer（读盘报 `Parquet magic bytes not found`）；调用 `finalize()` 后 Watch 立刻检出全部轨迹 |
+| 监听运行中的 `lerobot==0.7.1`（极小分片切分） | **早于 `finalize()` 检出前 1 条** | 调小 `data_files_size_in_mb` 且 `metadata_buffer_size=1` 后，第 `k` 条开写时会封口第 `k-1` 条的 Parquet，Watch 实测可在会话结束前实时出灯（滞后 1 条） |
 
-真实 `stdio` 联调：`robocollect mcp` 录制 36 帧 Franka Panda 双摄数据 → `robodata mcp` 质检得分 `100.0` 并导出 LeRobot v3.0；开启 C5 注入故障后准确检出 `signal_step_spike` 与 `timestamp_interval`。
+### 3. 30 秒持续压测与可靠性门禁
 
-</details>
+测试环境：Windows 11，Python 3.12，双路 `640×480 @ 30 Hz` RGB + 12-DOF：
 
----
-
-## 五、界面实拍与工程修复索引
-
-**Franka Emika Panda — Three.js 3D 数字孪生与真实双摄**
-![RoboCollect Station Franka Panda](docs/assets/cockpit-panda-live.png)
-
-**ALOHA 2 双臂 — 三路同步相机与 14 轴遥测**
-![RoboCollect Station ALOHA 2](docs/assets/cockpit-aloha-bimanual.png)
-
-**SO-ARM100 英文工作站与崩溃恢复审计**
-![RoboCollect Station SO-ARM100](docs/assets/cockpit-dark-en.png)
-
-**GitHub Pages 零安装 3D 沙盒**
-![RoboCollect Station 3D Sandbox](docs/assets/pages-static-demo.png)
-
-<details>
-<summary>展开：8 个底层系统修复与源码索引</summary>
-
-| 问题 | 解法 | 源码 |
-| :--- | :--- | :--- |
-| Windows 15.6 ms 时钟粒度 | 全面改用 `time.perf_counter_ns()` | [preflight/checks.py](robocollect/preflight/checks.py) |
-| 冷启队列饱和与内存飙升 | 增加子进程 `ready` 握手与 4× 步长统计 | [engine/writer_ipc.py](robocollect/engine/writer_ipc.py) · [sinks/video_encoder.py](robocollect/sinks/video_encoder.py) |
-| 强杀子进程后解释器卡死 | 显式调用 `cancel_join_thread()` 与 `_closed` 守卫 | [engine/writer_ipc.py](robocollect/engine/writer_ipc.py) |
-| MuJoCo 多摄渲染偏慢 | 关闭 `offsamples`/`shadowsize`，提速 6–8× | [adapters/mujoco_arms/scene_builder.py](robocollect/adapters/mujoco_arms/scene_builder.py) |
-| 适配器限频与时钟失配 | 统一以 `adapter.info().fps` 作为单一时钟源 | [engine/session.py](robocollect/engine/session.py) |
-| MuJoCo 跨线程 GL 崩溃 | 绑定专用单线程 GL 执行器 | [adapters/mujoco_arms/adapter.py](robocollect/adapters/mujoco_arms/adapter.py) |
-| Windows MCP stdio 管道死锁 | 启动子进程前临时将 stdio 指向 `os.devnull` | [engine/writer_ipc.py](robocollect/engine/writer_ipc.py) |
-| uPlot 遥测高频重建卡顿 | 单次挂载后走 `plot.setData()` 增量更新 | [TelemetryChart.tsx](frontend/src/cockpit/TelemetryChart.tsx) |
-
-</details>
+| 指标 | 实测值 | 门禁 |
+| :--- | ---: | :--- |
+| 写入帧 / 丢帧 | **901 / 0** | 0 丢帧 |
+| 稳态帧率 / 队列峰值 | **30.02 Hz** / **1 / 64** | 30 Hz / `< 64` |
+| 单步延迟 P50 / P95 / P99 | **1.33 / 4.31 / 5.70 ms** | P99 `< 33.3 ms` |
+| 写盘子进程 RSS 增长 | **+0.18 MB**（86.68 MB 峰值） | 有界不漂移 |
+| 混沌故障注入 `verify-chaos` | **6 / 6 通过**（C1 断连、C2 背压、C3 强杀隔离、C4 低盘拦截、C5 故障注入、C6 原子撤销） | 全绿 |
+| 跨平台 CI（Ubuntu / Windows / macOS-15） | **8 / 8 通过**（Python 覆盖 `~88%`、前端覆盖 `86%`、Playwright 零 Mock E2E 0 报错） | 全绿 |
 
 ---
 
-## 六、适用场景与收敛路线图
+## 已知限制（Known Limitations）
 
-适合需要在单机工位上连续录几百条真机遥操轨迹、关注断电防崩溃与现场数据质量的个人和中小团队；跨源清洗、物理修复、队列精选、预标注与多天合包交给姐妹项目 **[RoboData Workbench](https://github.com/MAHONGHAO1/RoboData-Workbench)**。
-
-- **`v0.5` 真机防崩溃基线（底座已合入 `main`）**：已完成不变量校验 `robocollect verify`、分级丢帧隔离与六阶段防崩溃原子提交；后续补齐 LeRobot 通用真机适配器（复用 SO-100/101 等社区驱动）、脚踏/热键连录与一键稳态导出 `LeRobot v3.0`。
-- **`v0.6` 采集现场质量闭环（核心差异化）**：前移 `RoboData` 纯 CPU 毫秒级质检核到工位（每条录完 1 秒红绿灯拦截与语音提示）、8×8 工作空间覆盖率实时导航与动作冲突预警，以及无需替换原有硬件脚本的**零侵入目录监工伴侣模式**。
-- **明确冻结项**：内置 MuJoCo 仿真与 3D 视口仅作零硬件沙盒与 CI 回归桩，不再扩张仿真采集功能；MCP 维持低频运维边界。
+1. **发版 `v0.5.0` 前仍待真机 2 小时连续浸泡**：当前包版本保持 `0.4.1`。`lerobot_robot` 真机适配器与 `robocollect shift` 已通过假总线回归与真实数据回放校准，但尚未在实体机械臂上完成连续 2 小时浸泡测试；完成真机浸泡后再升版 `0.5.0` 发布 PyPI。
+2. **监听 `lerobot-record`（v3.0）的实时性边界**：经 `lerobot==0.7.1` 实测，上游默认把整段会话写入同一个未封口的 `data/chunk-000/file-000.parquet`，在文件达到 `100 MB` 或结束时执行 `finalize()` 前无 Parquet Footer（这也是上游中途崩溃易丢整块数据的原因）。在此期间 `robocollect watch` 会安全提示等待刷盘、绝不抢读崩溃，并在刷盘/收工后立刻逐条出分；若需要每录完 1 条在 1 秒内即时拦截，请直接使用 `robocollect serve` / `robocollect shift` 自管采集，或监听按条落盘的 `LeRobot v2.1` / `HDF5` 目录。
+3. **上游 `lerobot==0.7.1` 依赖与批量编码坑**：裸装 `pip install lerobot` 不含 `datasets` 与 `pandas`（安装 `robocollect-station[lerobot]` 已自动补齐）；此外上游 `0.7.1` 设置 `batch_encoding_size > 1` 在未刷新 metadata 前会触发上游自身 `TypeError`，建议保持 `batch_encoding_size=1`。
+4. **范围边界**：跨天合包、物理轨迹修复、VLM 3×3 预标注与无监督队列清洗交给下游姐妹项目 **[RoboData Workbench](https://github.com/MAHONGHAO1/RoboData-Workbench)**。内置的 3 臂 MuJoCo 仿真与 Three.js 3D 视口已冻结为 `--demo` 零硬件体验与 CI 测试桩；可选 `robocollect mcp`（8 工具）仅用于低频运维编排，不介入实时伺服环。
 
 ## 开源协议
 

@@ -137,26 +137,38 @@ def test_lerobot_fake_bus_capture_shift_loop_and_prewarm(tmp_path: Path) -> None
     ctrl = EdgeSessionController(
         output_dir=ds_dir, adapter_id="_test_fake_so101", fps=30, width=160, height=120
     )
+    discard_thread: threading.Thread | None = None
     try:
         cfg = ShiftLoopConfig(
             num_episodes=3,
-            episode_time_s=0.65,
-            reset_time_s=0.35,
+            episode_time_s=0.90,
+            reset_time_s=0.30,
             task_prompt="so101_pick_cube",
             prewarm_writer=True,
         )
-        runner = ShiftLoopRunner(ctrl, cfg)
 
-        # Trigger a hotkey discard on episode 2, then let 3 clean episodes commit
+        # Trigger a hotkey discard on episode 2 once frames flow, then let 3 clean episodes commit
         fired = {"discard": False}
 
         def _hook(kind: str, payload: dict[str, Any]) -> None:
+            nonlocal discard_thread
             if kind == "episode_started" and payload.get("committed") == 1 and not fired["discard"]:
                 fired["discard"] = True
-                threading.Timer(0.55, lambda: runner.push_command(ShiftCommand.DISCARD_RETRY)).start()
+                base_actions = len(follower.sent_actions)
+
+                def _trigger_discard() -> None:
+                    deadline = time.monotonic() + 0.35
+                    while len(follower.sent_actions) - base_actions < 8 and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    runner.push_command(ShiftCommand.DISCARD_RETRY)
+
+                discard_thread = threading.Thread(target=_trigger_discard, daemon=True)
+                discard_thread.start()
 
         runner = ShiftLoopRunner(ctrl, cfg, on_event=_hook)
         rep = runner.run()
+        if discard_thread is not None:
+            discard_thread.join(timeout=2.0)
         assert rep.committed_episodes == 3
         assert rep.discarded_episodes == 1
         assert rep.prewarmed_starts >= 2

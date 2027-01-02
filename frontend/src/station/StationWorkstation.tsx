@@ -1,4 +1,5 @@
 import { Volume2, VolumeX } from 'lucide-react';
+import { motion, MotionConfig } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { cockpitApi, IS_STATIC_DEMO } from '../cockpit/api';
 import { CalibrationSyncModal } from '../cockpit/CalibrationSyncModal';
@@ -8,6 +9,7 @@ import type { ChaosConfig, RoboDataHandoffResult, SessionSnapshot } from '../coc
 import { announceEpisodeQC } from './audioFeedback';
 import { CameraWallCard } from './CameraWallCard';
 import { CoverageHeatmapCard } from './CoverageHeatmapCard';
+import { BUTTON_TAP, SPRING_TACTILE } from './motionPresets';
 import { StationOpsRail } from './StationOpsRail';
 import { TrafficLightHero } from './TrafficLightHero';
 import type { DeskBoundsInput } from './types';
@@ -132,6 +134,7 @@ export function StationWorkstation() {
     : null;
 
   return (
+    <MotionConfig reducedMotion="user">
     <div data-testid="station-workstation" className="h-full flex flex-col overflow-hidden" style={{ background: 'var(--bg-canvas)' }}>
       <TopPreflightBar
         lang={lang} theme={theme} appVersion={snap.app_version} isStaticDemo={IS_STATIC_DEMO}
@@ -190,29 +193,34 @@ export function StationWorkstation() {
               drop={snap.telemetry.frames_dropped} · RSS={(snap.telemetry.writer_rss_mb || snap.telemetry.parent_rss_mb).toFixed(0)}MB
             </span>
             <div className="flex items-center gap-1.5">
-              <button
+              <motion.button
                 type="button"
                 aria-label="Toggle sound"
+                whileTap={BUTTON_TAP}
+                transition={SPRING_TACTILE}
                 onClick={() => setSoundEnabled((v) => !v)}
                 className="px-2 py-1 rounded-md border flex items-center gap-1 cursor-pointer"
                 style={{ borderColor: 'var(--border-subtle)', color: soundEnabled ? 'var(--fg-primary)' : 'var(--fg-muted)' }}
               >
                 {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
                 {pickText(lang, '提示音', 'Chime')}
-              </button>
-              <button
+              </motion.button>
+              <motion.button
                 type="button"
+                whileTap={BUTTON_TAP}
+                transition={SPRING_TACTILE}
                 onClick={() => setVoiceEnabled((v) => !v)}
                 className="px-2 py-1 rounded-md border cursor-pointer"
                 style={{ borderColor: voiceEnabled ? 'var(--accent)' : 'var(--border-subtle)' }}
               >
                 {pickText(lang, voiceEnabled ? '语音播报: 开' : '语音播报: 关', voiceEnabled ? 'Voice: On' : 'Voice: Off')}
-              </button>
+              </motion.button>
             </div>
           </div>
 
           <TrafficLightHero
             lang={lang}
+            theme={theme}
             report={activeReport}
             reviewPending={snap.state === 'REVIEW_PENDING'}
             busy={busy}
@@ -232,6 +240,7 @@ export function StationWorkstation() {
         <aside className="lg:col-span-4 flex flex-col gap-3 min-h-0 overflow-y-auto">
           <CoverageHeatmapCard
             lang={lang}
+            theme={theme}
             coverage={snap.coverage ?? null}
             deskBounds={snap.desk_bounds ?? null}
             liveUv={liveUv}
@@ -282,5 +291,6 @@ export function StationWorkstation() {
         onDetectLive={() => cockpitApi.detectLiveCharuco()}
       />
     </div>
+    </MotionConfig>
   );
 }

@@ -1,9 +1,17 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import chroma from 'chroma-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { cockpitApi } from '../cockpit/api';
 import { StaticEdgeSimulator } from '../demo/StaticEdgeSimulator';
 import { announceEpisodeQC, playTrafficChime, speakFeedback } from './audioFeedback';
+import { CoverageHeatmapCard } from './CoverageHeatmapCard';
+import {
+  getHeatmapCellVisual,
+  getHeatmapLegendStops,
+  getTrafficLightPalette,
+} from './heatmapPalette';
+import { TrafficLightHero } from './TrafficLightHero';
 import type { CoverageSnapshot, EpisodeQCReport, WatchSnapshot } from './types';
 import { stationApi } from './watchApi';
 
@@ -260,5 +268,96 @@ describe('StationWorkstation, WatchWorkstation, stationApi, and Audio Feedback',
     speakFeedback('绿灯通过', 'zh');
     announceEpisodeQC('red', 'RED', 'en', { soundEnabled: true, voiceEnabled: true });
     expect(fakeOsc.start).toHaveBeenCalled();
+  });
+
+  it('derives chroma.js heatmap cells, NaN guards, legends, and WCAG AA traffic-light palettes', () => {
+    for (const theme of ['dark', 'light'] as const) {
+      const empty = getHeatmapCellVisual(0, 5, theme, false);
+      const nanCell = getHeatmapCellVisual(Number.NaN, Number.NaN, theme, false);
+      const cold = getHeatmapCellVisual(0, 5, theme, true);
+      const mid = getHeatmapCellVisual(2, 5, theme, false);
+      const peak = getHeatmapCellVisual(5, 5, theme, true);
+      expect(empty.background).toMatch(/^rgba?\(/);
+      expect(nanCell.background).toBe(empty.background);
+      expect(cold.borderColor).not.toBe(empty.borderColor);
+      expect(mid.background).toMatch(/^rgba?\(/);
+      expect(peak.color).toMatch(/^#/);
+
+      const stops = getHeatmapLegendStops(theme);
+      expect(stops).toHaveLength(5);
+      const canvasBg = theme === 'dark' ? '#0b0d10' : '#eef1f5';
+      for (let c = 1; c <= 100; c += 1) {
+        const cell = getHeatmapCellVisual(c, 100, theme, false);
+        const bg = chroma(cell.background);
+        const composited = chroma.mix(canvasBg, bg.alpha(1), bg.alpha(), 'rgb');
+        expect(chroma.contrast(composited, cell.color)).toBeGreaterThanOrEqual(4.5);
+      }
+
+      const panelBg = theme === 'dark' ? '#111419' : '#f8f9fb';
+      for (const light of ['green', 'yellow', 'red'] as const) {
+        const pal = getTrafficLightPalette(light, theme);
+        expect(pal.badgeBg).toMatch(/^#/);
+        expect(pal.ink).toMatch(/^#/);
+        expect(pal.surface).toMatch(/^rgba?\(/);
+        // Badge contrast against badgeInk must meet WCAG AA (>= 4.5:1)
+        expect(chroma.contrast(pal.badgeBg, pal.badgeInk)).toBeGreaterThanOrEqual(4.5);
+        // Ink contrast over blended hero surface must also meet WCAG AA (>= 4.5:1)
+        const surf = chroma(pal.surface);
+        const blended = chroma.mix(panelBg, surf.alpha(1), surf.alpha(), 'rgb');
+        expect(chroma.contrast(blended, pal.ink)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it('sanitizes Infinity/NaN heatmap cells and clears overrideReason after hotkey dismissal', () => {
+    const weirdGrid = Array.from({ length: 8 }, () => Array<number>(8).fill(0));
+    weirdGrid[0][0] = Number.POSITIVE_INFINITY;
+    weirdGrid[1][1] = Number.NaN;
+    render(
+      <CoverageHeatmapCard
+        lang="en"
+        theme="dark"
+        coverage={{ ...SAMPLE_COV, grid: weirdGrid, cold_cell: [1, 1] }}
+        deskBounds={null}
+        busy={false}
+        onCalibrateCorners={() => {}}
+        onResetCoverage={() => {}}
+      />,
+    );
+    expect(screen.queryByText('Infinity')).not.toBeInTheDocument();
+    expect(screen.getByText('★')).toBeInTheDocument();
+
+    const { rerender } = render(
+      <TrafficLightHero
+        lang="en"
+        theme="dark"
+        report={RED_REPORT}
+        reviewPending
+        busy={false}
+      />,
+    );
+    const input = screen.getByTestId('review-override-reason') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'stale_hotkey_note' } });
+    expect(input.value).toBe('stale_hotkey_note');
+
+    rerender(
+      <TrafficLightHero
+        lang="en"
+        theme="dark"
+        report={GREEN_REPORT}
+        reviewPending={false}
+        busy={false}
+      />,
+    );
+    rerender(
+      <TrafficLightHero
+        lang="en"
+        theme="dark"
+        report={{ ...RED_REPORT, episode_index: 7 }}
+        reviewPending
+        busy={false}
+      />,
+    );
+    expect((screen.getByTestId('review-override-reason') as HTMLInputElement).value).toBe('');
   });
 });

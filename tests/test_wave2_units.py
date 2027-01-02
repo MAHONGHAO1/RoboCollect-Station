@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from robocollect.adapters.lerobot_robot.adapter import LeRobotHardwareAdapter
@@ -18,9 +20,12 @@ from robocollect.adapters.lerobot_robot.camera_bridge import (
     import_lerobot_camera_config,
 )
 from robocollect.cli import main as cli_main
+from robocollect.engine.loop_runner import ShiftCommand, ShiftLoopConfig, ShiftLoopRunner
 from robocollect.engine.session import EdgeSessionController
 from robocollect.export import export_dataset_v3
+from robocollect.export.v3_writer import _aggregate_camera_stats, _feature_stats
 from robocollect.watch.loaders import EpisodeRef, detect_watch_format, load_episode_sample
+from robocollect.watch.v3_meta import _load_v3_tasks
 
 
 class _FakeCv2Capture:
@@ -139,15 +144,58 @@ def test_export_v3_filters_and_error_branches(tmp_path: Path) -> None:
     assert rep.episodes_exported == 1
     assert rep.skipped_indices == [1]
 
+    # Verify v3.0 schema parity with official lerobot>=0.7 (clean info, quantiles, pandas task index)
+    v3_info = json.loads((out_filtered / "meta" / "info.json").read_text(encoding="utf-8"))
+    assert v3_info["codebase_version"] == "v3.0"
+    assert v3_info["splits"] == {"train": "0:1"}
+    for legacy_key in ("generator", "total_chunks", "total_videos"):
+        assert legacy_key not in v3_info
+
+    v3_stats = json.loads((out_filtered / "meta" / "stats.json").read_text(encoding="utf-8"))
+    for feat_key in v3_info["features"]:
+        assert feat_key in v3_stats, f"Missing feature {feat_key} in v3 meta/stats.json"
+    for feat in ("observation.state", "action"):
+        for q_key in ("q01", "q10", "q50", "q90", "q99"):
+            assert q_key in v3_stats[feat]
+    # 1D and 0-row edge cases in _feature_stats never crash and always return list-valued stats
+    s1d = _feature_stats(np.arange(5, dtype=np.float64))
+    assert isinstance(s1d["min"], list) and len(s1d["min"]) == 1
+    s0 = _feature_stats(np.empty((0, 3), dtype=np.float64))
+    assert s0["count"] == [0] and s0["min"] == [0.0, 0.0, 0.0]
+
+    tasks_tbl = pq.read_table(out_filtered / "meta" / "tasks.parquet")
+    pandas_meta = json.loads((tasks_tbl.schema.metadata or {})[b"pandas"].decode("utf-8"))
+    assert pandas_meta["index_columns"] == ["task"]
+    assert _load_v3_tasks(out_filtered) == {0: "filter_task"}
+
+    # Verify v3_meta reader also handles legacy __index_level_0__ tasks.parquet
+    legacy_root = tmp_path / "legacy_v3_tasks"
+    (legacy_root / "meta").mkdir(parents=True)
+    pq.write_table(
+        pa.table({"task_index": [0], "__index_level_0__": ["legacy_pick"]}),
+        legacy_root / "meta" / "tasks.parquet",
+    )
+    assert _load_v3_tasks(legacy_root) == {0: "legacy_pick"}
+
     # Refuses to overwrite existing directory unless overwrite=True
     rep_exists = export_dataset_v3(ds_dir, out_filtered, overwrite=False)
     assert rep_exists.ok is False and "already exists" in rep_exists.error
 
-    # Official loader failure propagates cleanly
+    # Official loader failure AND uncaught exception both propagate cleanly into ExportV3Report
     rep_fail_loader = export_dataset_v3(
         ds_dir, out_filtered, overwrite=True, official_loader_check=lambda _p: False
     )
     assert rep_fail_loader.ok is False and rep_fail_loader.official_loader_checked is True
+    assert rep_fail_loader.error
+
+    def _boom(_p: Path) -> bool:
+        raise RuntimeError("codec missing")
+
+    rep_exc_loader = export_dataset_v3(
+        ds_dir, out_filtered, overwrite=True, official_loader_check=_boom
+    )
+    assert rep_exc_loader.ok is False and rep_exc_loader.official_loader_checked is True
+    assert "codec missing" in rep_exc_loader.error
 
     # CLI export without --v3 returns non-zero cleanly
     assert cli_main(["export", str(ds_dir), "-o", str(tmp_path / "no_flag")]) == 2
@@ -202,3 +250,101 @@ def test_watch_hdf5_loader_with_mocked_h5py(tmp_path: Path, monkeypatch: pytest.
     sample = load_episode_sample(ref)
     assert sample.state.shape == (20, 6)
     assert "observation.images.cam_high" in sample.sampled_frames
+
+
+def test_v3_camera_stats_edge_cases_and_boundary_discard(tmp_path: Path) -> None:
+    """Guard _aggregate_camera_stats against count=0, mixed shapes, bad JSON/MP4, and late hotkeys."""
+    src = tmp_path / "src_cam"
+    out = tmp_path / "out_cam"
+    (src / "meta").mkdir(parents=True)
+    bad_mp4 = out / "videos" / "observation.images.bad" / "chunk-000" / "file-000.mp4"
+    bad_mp4.parent.mkdir(parents=True)
+    bad_mp4.write_bytes(b"")  # 0-byte corrupt MP4 fallback
+
+    z = [[[0.0]], [[0.0]], [[0.0]]]
+    lines = [
+        "{not valid json",
+        json.dumps(
+            {
+                "episode_index": 0,
+                "stats": {
+                    "observation.images.ok": {"min": z, "max": z, "mean": z, "std": z, "count": [0]},
+                    "observation.images.bad": {"mean": [0.5, 0.5, 0.5], "count": [4]},
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "episode_index": 1,
+                "stats": {
+                    "observation.images.ok": {
+                        "min": [0.2, 0.3, 0.4],
+                        "max": [0.8, 0.9, 1.0],
+                        "mean": [0.5, 0.6, 0.7],
+                        "std": [0.1, 0.1, 0.1],
+                        "count": [11],
+                    }
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "episode_index": 2,
+                "stats": {
+                    "observation.images.ok": {
+                        "min": [[[0.1]], [[0.2]], [[0.3]]],
+                        "max": [[[0.9]], [[0.95]], [[1.0]]],
+                        "mean": [[[0.5]], [[0.6]], [[0.7]]],
+                        "std": [[[0.1]], [[0.1]], [[0.1]]],
+                        "count": 10,
+                    }
+                },
+            }
+        ),
+    ]
+    (src / "meta" / "episodes_stats.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    cam_stats = _aggregate_camera_stats(
+        src, out, ["observation.images.ok", "observation.images.bad"], kept_old_indices={0, 1, 2}
+    )
+    ok_st = cam_stats["observation.images.ok"]
+    assert ok_st["count"] == [21]
+    assert np.asarray(ok_st["min"]).shape == (3, 1, 1)
+    assert np.allclose(np.asarray(ok_st["min"]).reshape(3), [0.1, 0.2, 0.3])
+    bad_st = cam_stats["observation.images.bad"]
+    assert bad_st["count"] == [0]
+    assert np.asarray(bad_st["mean"]).shape == (3, 1, 1)
+
+    # Late DISCARD_RETRY pushed during stop_recording() is honored rather than dropped
+    from robocollect.engine.state_machine import SessionState as _SS
+
+    class _LateDiscardCtrl:
+        def __init__(self) -> None:
+            self.state = _SS.ARMED
+            self.calls = 0
+            self.runner: ShiftLoopRunner | None = None
+
+        def start_recording(self, *, task_prompt: str = "", prewarmed_writer: Any = None) -> dict[str, Any]:
+            _ = task_prompt, prewarmed_writer
+            self.calls += 1
+            self.state = _SS.RECORDING
+            return {"ok": True}
+
+        def stop_recording(self) -> dict[str, Any]:
+            if self.calls == 1 and self.runner is not None:
+                self.runner.push_command(ShiftCommand.DISCARD_RETRY)
+            self.state = _SS.ARMED
+            return {"ok": True}
+
+        def discard_last(self) -> dict[str, Any]:
+            return {"discarded": True}
+
+    fake = _LateDiscardCtrl()
+    runner = ShiftLoopRunner(
+        fake,  # type: ignore[arg-type]
+        ShiftLoopConfig(num_episodes=1, episode_time_s=0.005, reset_time_s=0.0, prewarm_writer=False, poll_interval_s=0.001),
+    )
+    fake.runner = runner
+    rep = runner.run()
+    assert rep.committed_episodes == 1
+    assert rep.discarded_episodes == 1

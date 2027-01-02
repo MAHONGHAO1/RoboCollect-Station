@@ -26,8 +26,11 @@ def _load_v3_tasks(root: Path) -> dict[int, str]:
         tbl = pq.read_table(tasks_pq)
         out: dict[int, str] = {}
         for row in tbl.to_pylist():
-            if "task_index" in row and "task" in row:
-                out[int(row["task_index"])] = str(row["task"])
+            if "task_index" not in row:
+                continue
+            name = row.get("task") or row.get("__index_level_0__")
+            if name is not None:
+                out[int(row["task_index"])] = str(name)
         return out
     except Exception:
         return {}

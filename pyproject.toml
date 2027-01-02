@@ -60,6 +60,8 @@ formats = [
 ]
 lerobot = [
   "lerobot>=0.4,<0.8",
+  "datasets>=3,<6",
+  "pandas>=2,<4",
 ]
 all = [
   "fastapi>=0.115,<1",
