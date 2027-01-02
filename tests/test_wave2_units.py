@@ -20,9 +20,10 @@ from robocollect.adapters.lerobot_robot.camera_bridge import (
     import_lerobot_camera_config,
 )
 from robocollect.cli import main as cli_main
+from robocollect.engine.loop_runner import ShiftCommand, ShiftLoopConfig, ShiftLoopRunner
 from robocollect.engine.session import EdgeSessionController
 from robocollect.export import export_dataset_v3
-from robocollect.export.v3_writer import _feature_stats
+from robocollect.export.v3_writer import _aggregate_camera_stats, _feature_stats
 from robocollect.watch.loaders import EpisodeRef, detect_watch_format, load_episode_sample
 from robocollect.watch.v3_meta import _load_v3_tasks
 
@@ -249,3 +250,101 @@ def test_watch_hdf5_loader_with_mocked_h5py(tmp_path: Path, monkeypatch: pytest.
     sample = load_episode_sample(ref)
     assert sample.state.shape == (20, 6)
     assert "observation.images.cam_high" in sample.sampled_frames
+
+
+def test_v3_camera_stats_edge_cases_and_boundary_discard(tmp_path: Path) -> None:
+    """Guard _aggregate_camera_stats against count=0, mixed shapes, bad JSON/MP4, and late hotkeys."""
+    src = tmp_path / "src_cam"
+    out = tmp_path / "out_cam"
+    (src / "meta").mkdir(parents=True)
+    bad_mp4 = out / "videos" / "observation.images.bad" / "chunk-000" / "file-000.mp4"
+    bad_mp4.parent.mkdir(parents=True)
+    bad_mp4.write_bytes(b"")  # 0-byte corrupt MP4 fallback
+
+    z = [[[0.0]], [[0.0]], [[0.0]]]
+    lines = [
+        "{not valid json",
+        json.dumps(
+            {
+                "episode_index": 0,
+                "stats": {
+                    "observation.images.ok": {"min": z, "max": z, "mean": z, "std": z, "count": [0]},
+                    "observation.images.bad": {"mean": [0.5, 0.5, 0.5], "count": [4]},
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "episode_index": 1,
+                "stats": {
+                    "observation.images.ok": {
+                        "min": [0.2, 0.3, 0.4],
+                        "max": [0.8, 0.9, 1.0],
+                        "mean": [0.5, 0.6, 0.7],
+                        "std": [0.1, 0.1, 0.1],
+                        "count": [11],
+                    }
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "episode_index": 2,
+                "stats": {
+                    "observation.images.ok": {
+                        "min": [[[0.1]], [[0.2]], [[0.3]]],
+                        "max": [[[0.9]], [[0.95]], [[1.0]]],
+                        "mean": [[[0.5]], [[0.6]], [[0.7]]],
+                        "std": [[[0.1]], [[0.1]], [[0.1]]],
+                        "count": 10,
+                    }
+                },
+            }
+        ),
+    ]
+    (src / "meta" / "episodes_stats.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    cam_stats = _aggregate_camera_stats(
+        src, out, ["observation.images.ok", "observation.images.bad"], kept_old_indices={0, 1, 2}
+    )
+    ok_st = cam_stats["observation.images.ok"]
+    assert ok_st["count"] == [21]
+    assert np.asarray(ok_st["min"]).shape == (3, 1, 1)
+    assert np.allclose(np.asarray(ok_st["min"]).reshape(3), [0.1, 0.2, 0.3])
+    bad_st = cam_stats["observation.images.bad"]
+    assert bad_st["count"] == [0]
+    assert np.asarray(bad_st["mean"]).shape == (3, 1, 1)
+
+    # Late DISCARD_RETRY pushed during stop_recording() is honored rather than dropped
+    from robocollect.engine.state_machine import SessionState as _SS
+
+    class _LateDiscardCtrl:
+        def __init__(self) -> None:
+            self.state = _SS.ARMED
+            self.calls = 0
+            self.runner: ShiftLoopRunner | None = None
+
+        def start_recording(self, *, task_prompt: str = "", prewarmed_writer: Any = None) -> dict[str, Any]:
+            _ = task_prompt, prewarmed_writer
+            self.calls += 1
+            self.state = _SS.RECORDING
+            return {"ok": True}
+
+        def stop_recording(self) -> dict[str, Any]:
+            if self.calls == 1 and self.runner is not None:
+                self.runner.push_command(ShiftCommand.DISCARD_RETRY)
+            self.state = _SS.ARMED
+            return {"ok": True}
+
+        def discard_last(self) -> dict[str, Any]:
+            return {"discarded": True}
+
+    fake = _LateDiscardCtrl()
+    runner = ShiftLoopRunner(
+        fake,  # type: ignore[arg-type]
+        ShiftLoopConfig(num_episodes=1, episode_time_s=0.005, reset_time_s=0.0, prewarm_writer=False, poll_interval_s=0.001),
+    )
+    fake.runner = runner
+    rep = runner.run()
+    assert rep.committed_episodes == 1
+    assert rep.discarded_episodes == 1

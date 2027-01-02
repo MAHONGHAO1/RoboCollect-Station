@@ -36,15 +36,32 @@ const LIGHT_HEAT_SCALE = chroma
   .scale(['#bae6fd', '#38bdf8', '#10b981', '#f59e0b', '#d97706'])
   .mode('lab');
 
-function pickAccessibleInk(bgHex: string, theme: StationTheme): string {
-  const lightInk = '#f8fafc';
-  const darkInk = '#0b0d10';
-  const cLight = chroma.contrast(bgHex, lightInk);
-  const cDark = chroma.contrast(bgHex, darkInk);
-  if (theme === 'dark') {
-    return cLight >= cDark ? lightInk : darkInk;
+const CANVAS_BG: Record<StationTheme, string> = {
+  dark: '#0b0d10',
+  light: '#eef1f5',
+};
+
+function resolveAccessibleCellColors(
+  baseColor: chroma.Color,
+  alpha: number,
+  theme: StationTheme,
+): { bg: chroma.Color; ink: string } {
+  const lightInk = '#ffffff';
+  const darkInk = '#090b0f';
+  const canvas = CANVAS_BG[theme];
+  let adjusted = baseColor;
+  let blended = chroma.mix(canvas, adjusted, alpha, 'rgb');
+  let cLight = chroma.contrast(blended, lightInk);
+  let cDark = chroma.contrast(blended, darkInk);
+  const preferLight = cLight >= cDark;
+  const ink = preferLight ? lightInk : darkInk;
+  let best = preferLight ? cLight : cDark;
+  for (let i = 0; i < 4 && best < 4.6; i += 1) {
+    adjusted = preferLight ? adjusted.darken(0.22) : adjusted.brighten(0.22);
+    blended = chroma.mix(canvas, adjusted, alpha, 'rgb');
+    best = chroma.contrast(blended, ink);
   }
-  return cDark >= cLight ? darkInk : lightInk;
+  return { bg: adjusted, ink };
 }
 
 export function getHeatmapCellVisual(
@@ -68,12 +85,12 @@ export function getHeatmapCellVisual(
   const safeMax = Number.isFinite(maxCount) && maxCount > 0 ? maxCount : 1;
   const ratio = Math.min(1, Math.max(0.08, count / safeMax));
   const scale = theme === 'dark' ? DARK_HEAT_SCALE : LIGHT_HEAT_SCALE;
-  const base = scale(ratio);
-  const bgHex = base.hex();
-  const border = isCold ? coldBorder : base.brighten(theme === 'dark' ? 0.55 : -0.45).hex();
+  const alpha = theme === 'dark' ? 0.88 : 0.92;
+  const { bg, ink } = resolveAccessibleCellColors(scale(ratio), alpha, theme);
+  const border = isCold ? coldBorder : bg.brighten(theme === 'dark' ? 0.55 : -0.45).hex();
   return {
-    background: base.alpha(theme === 'dark' ? 0.88 : 0.92).css(),
-    color: pickAccessibleInk(bgHex, theme),
+    background: bg.alpha(alpha).css(),
+    color: ink,
     borderColor: border,
   };
 }

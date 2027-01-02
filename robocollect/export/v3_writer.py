@@ -76,8 +76,11 @@ def _feature_stats(arr: np.ndarray) -> dict[str, Any]:
 def _sample_video_channel_stats(mp4_path: Path, max_samples: int = 16) -> dict[str, Any]:
     samples: list[np.ndarray] = []
     if mp4_path.is_file():
-        with av.open(str(mp4_path)) as container:
-            frames = [f.to_ndarray(format="rgb24") for f in container.decode(video=0)]
+        try:
+            with av.open(str(mp4_path)) as container:
+                frames = [f.to_ndarray(format="rgb24") for f in container.decode(video=0)]
+        except Exception:
+            frames = []
         if frames:
             k = min(max_samples, len(frames))
             idxs = np.linspace(0, len(frames) - 1, k).round().astype(int)
@@ -96,27 +99,80 @@ def _sample_video_channel_stats(mp4_path: Path, max_samples: int = 16) -> dict[s
     }
 
 
+def _parse_stat_count(raw: Any) -> int:
+    if isinstance(raw, bool) or raw is None:
+        return 0
+    if isinstance(raw, (list, tuple, np.ndarray)):
+        raw = raw[0] if len(raw) > 0 else 0
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return 0
+    return int(val) if np.isfinite(val) and val > 0 else 0
+
+
+def _parse_cam_stat_entry(
+    entry: dict[str, Any],
+) -> tuple[int, np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
+    count = _parse_stat_count(entry.get("count"))
+    if count <= 0:
+        return None
+    vecs: list[np.ndarray] = []
+    for key in ("min", "max", "mean", "std"):
+        raw = entry.get(key)
+        if raw is None:
+            return None
+        try:
+            arr = np.asarray(raw, dtype=np.float64)
+        except (TypeError, ValueError):
+            return None
+        if arr.shape == (3,):
+            arr = arr.reshape(3, 1, 1)
+        if arr.shape != (3, 1, 1) or not np.all(np.isfinite(arr)):
+            return None
+        vecs.append(arr)
+    return count, vecs[0], vecs[1], vecs[2], np.maximum(0.0, vecs[3])
+
+
+def _load_episode_cam_stats(
+    src_dir: Path | None, cam_keys: list[str], kept_old_indices: set[int] | None
+) -> dict[str, list[tuple[int, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]]:
+    by_cam: dict[str, list[tuple[int, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]] = {
+        c: [] for c in cam_keys
+    }
+    stats_jsonl = (src_dir / "meta" / "episodes_stats.jsonl") if src_dir is not None else None
+    if stats_jsonl is None or not stats_jsonl.is_file():
+        return by_cam
+    for line in stats_jsonl.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+            ep_idx = int(row.get("episode_index", -1)) if isinstance(row, dict) else -1
+        except (json.JSONDecodeError, TypeError, ValueError):
+            continue
+        if not isinstance(row, dict) or (
+            kept_old_indices is not None and ep_idx not in kept_old_indices
+        ):
+            continue
+        st_map = row.get("stats")
+        if not isinstance(st_map, dict):
+            continue
+        for cam in cam_keys:
+            raw_cam = st_map.get(cam)
+            parsed = _parse_cam_stat_entry(raw_cam) if isinstance(raw_cam, dict) else None
+            if parsed is not None:
+                by_cam[cam].append(parsed)
+    return by_cam
+
+
 def _aggregate_camera_stats(
     src_dir: Path | None,
     out_dir: Path,
     cam_keys: list[str],
     kept_old_indices: set[int] | None,
 ) -> dict[str, dict[str, Any]]:
-    ep_stats_by_cam: dict[str, list[dict[str, Any]]] = {c: [] for c in cam_keys}
-    stats_jsonl = (src_dir / "meta" / "episodes_stats.jsonl") if src_dir is not None else None
-    if stats_jsonl is not None and stats_jsonl.is_file():
-        for line in stats_jsonl.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            row = json.loads(line)
-            ep_idx = int(row.get("episode_index", -1))
-            if kept_old_indices is not None and ep_idx not in kept_old_indices:
-                continue
-            st_map = row.get("stats") or {}
-            for cam in cam_keys:
-                if isinstance(st_map.get(cam), dict):
-                    ep_stats_by_cam[cam].append(st_map[cam])
-
+    ep_stats_by_cam = _load_episode_cam_stats(src_dir, cam_keys, kept_old_indices)
     result: dict[str, dict[str, Any]] = {}
     for cam in cam_keys:
         entries = ep_stats_by_cam[cam]
@@ -124,14 +180,13 @@ def _aggregate_camera_stats(
             mp4 = out_dir / "videos" / cam / "chunk-000" / "file-000.mp4"
             result[cam] = _sample_video_channel_stats(mp4)
             continue
-        raw_counts = [max(1, int((e.get("count") or [1])[0])) for e in entries]
-        counts = np.array(raw_counts, dtype=np.float64)
+        counts = np.array([e[0] for e in entries], dtype=np.float64)
         total_n = float(counts.sum())
-        means = np.stack([np.asarray(e["mean"], dtype=np.float64) for e in entries], axis=0)
-        stds = np.stack([np.asarray(e["std"], dtype=np.float64) for e in entries], axis=0)
-        mins = np.stack([np.asarray(e["min"], dtype=np.float64) for e in entries], axis=0)
-        maxs = np.stack([np.asarray(e["max"], dtype=np.float64) for e in entries], axis=0)
-        w = counts.reshape((-1,) + (1,) * (means.ndim - 1)) / total_n
+        mins = np.stack([e[1] for e in entries], axis=0)
+        maxs = np.stack([e[2] for e in entries], axis=0)
+        means = np.stack([e[3] for e in entries], axis=0)
+        stds = np.stack([e[4] for e in entries], axis=0)
+        w = counts.reshape((-1, 1, 1, 1)) / total_n
         g_mean = np.sum(w * means, axis=0)
         g_var = np.sum(w * (stds * stds + (means - g_mean) ** 2), axis=0)
         result[cam] = {

@@ -27,7 +27,13 @@ export function TrafficLightHero({
   onDiscardPending,
   onApprovePending,
 }: TrafficLightHeroProps) {
+  const reviewKey = `${reviewPending ? '1' : '0'}:${report?.episode_index ?? 'none'}`;
+  const [prevReviewKey, setPrevReviewKey] = useState(reviewKey);
   const [overrideReason, setOverrideReason] = useState('');
+  if (prevReviewKey !== reviewKey) {
+    setPrevReviewKey(reviewKey);
+    if (overrideReason !== '') setOverrideReason('');
+  }
   if (!report) {
     return (
       <motion.section

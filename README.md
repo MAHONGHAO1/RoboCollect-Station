@@ -23,13 +23,26 @@ RoboCollect Station 提供两条互补用法：
 
 ## 快速开始
 
-> 当前 PyPI 稳定包仍为 `v0.4.1`；`v0.5.0` 发版前请直接从 `main` 分支安装以体验 `watch` / `shift` / `verify` / `export --v3` 与 `[lerobot]`。
+> 当前 PyPI 稳定包仍为 `v0.4.1`；`v0.5.0` 发版后 PyPI wheel 会内置预编译前端静态包。发版前从 `main` 体验时：**纯 CLI 模式**可直接 `pip install git+...`（无需 Node.js）；**浏览器看板模式**（`watch` / `serve`）需克隆仓库并构建一次前端产物（`robocollect/_frontend_dist/` 不入 Git，仅在 release 时打包）。
 
 ### 1. 伴侣监工模式（保留现有录包器，原目录绝对只读）
 
+**纯终端只读监工（无需 Node.js，一行安装）：**
+
 ```bash
-pip install "robocollect-station[web] @ git+https://github.com/MAHONGHAO1/RoboCollect-Station.git"
-# 需要监听 HDF5 目录时把 [web] 改为 [web,formats]
+pip install "robocollect-station @ git+https://github.com/MAHONGHAO1/RoboCollect-Station.git"
+# 监听按条 HDF5 目录时改为 robocollect-station[formats]
+robocollect watch ./path/to/your_dataset --headless
+```
+
+**浏览器实时看板（红绿灯 + 8×8 热力图 + 抽帧预览）：**
+
+```bash
+git clone https://github.com/MAHONGHAO1/RoboCollect-Station.git
+cd RoboCollect-Station
+pip install -e ".[web]"   # 监听 HDF5 目录改为 ".[web,formats]"
+cd frontend && npm ci && npm run build && cd ..
+python scripts/sync_frontend_dist.py
 robocollect watch ./path/to/your_dataset
 ```
 
@@ -38,13 +51,13 @@ robocollect watch ./path/to/your_dataset
 ### 2. 防崩溃工位采集与校验导出
 
 ```bash
-# 安装工位界面 + USB 相机 + 官方 LeRobot 适配/校验依赖（main 预发布）
-pip install "robocollect-station[web,camera,lerobot] @ git+https://github.com/MAHONGHAO1/RoboCollect-Station.git"
+# 接上面源码目录，补装 USB 相机与官方 LeRobot 适配/校验依赖
+pip install -e ".[web,camera,lerobot]"
 
 # 启动工位看板（默认端口 8764；Web 快捷键 Space / ← / Enter 全平台通用）
 robocollect serve --output-dir ./shift_run
 
-# 或命令行连续作业循环（含 writer 预启动；CLI 终端按键目前仅 Windows 生效）
+# 或命令行连续作业循环（无需前端构建，含 writer 预启动；CLI 终端按键目前仅 Windows 生效）
 robocollect shift --output-dir ./shift_run --task "pick_cup"
 
 # 收工前做不变量校验，并过滤红灯轨迹导出标准 LeRobot v3.0
@@ -55,7 +68,7 @@ robocollect export ./shift_run -o ./shift_v3 --v3 --exclude-red --json
 <details>
 <summary>全部可选依赖组与源码安装</summary>
 
-核心 CLI 仅依赖 `numpy`、`pyarrow`、`av`、`pillow`、`psutil`（零 `RoboData` 运行时依赖）；本地克隆仓库后可用 `pip install -e ".[<extra>]"` 或 `uv sync --extra <extra>`：
+核心 CLI 仅依赖 `numpy`、`pyarrow`、`av`、`pillow`、`psutil`（零 `RoboData` 运行时依赖）；本地克隆仓库后可用 `pip install -e ".[<extra>]"` 或 `uv sync --extra <extra>`（若启用 `[web]` 浏览器界面，请先执行一次 `cd frontend && npm ci && npm run build && cd .. && python scripts/sync_frontend_dist.py`）：
 
 ```bash
 pip install -e .                      # 纯核心 CLI：record / verify / export / bench / verify-chaos

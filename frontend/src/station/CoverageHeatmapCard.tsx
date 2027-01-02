@@ -144,11 +144,12 @@ export function CoverageHeatmapCard({
           {grid.map((row, rIdx) =>
             row.map((val, cIdx) => {
               const isCold = rIdx === coldRow && cIdx === coldCol;
-              const visual = getHeatmapCellVisual(val, maxVal, theme, isCold);
+              const safeVal = Number.isFinite(val) && val > 0 ? val : 0;
+              const visual = getHeatmapCellVisual(safeVal, maxVal, theme, isCold);
               return (
                 <motion.div
                   key={`${rIdx}-${cIdx}`}
-                  title={`(${rIdx},${cIdx}): ${val}`}
+                  title={`(${rIdx},${cIdx}): ${safeVal}`}
                   whileHover={{ scale: 1.07 }}
                   transition={SPRING_CELL}
                   className="aspect-square rounded-[5px] flex items-center justify-center mono text-[10px] font-medium tabular-nums select-none"
@@ -158,7 +159,7 @@ export function CoverageHeatmapCard({
                     color: visual.color,
                   }}
                 >
-                  {isCold && val === 0 ? '★' : val > 0 ? val : ''}
+                  {isCold && safeVal === 0 ? '★' : safeVal > 0 ? safeVal : ''}
                 </motion.div>
               );
             }),

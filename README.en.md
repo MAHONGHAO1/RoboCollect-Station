@@ -23,13 +23,26 @@ RoboCollect Station solves this in two complementary modes:
 
 ## Quick Start
 
-> PyPI currently hosts `v0.4.1`; until `v0.5.0` ships after the 2-hour physical soak test, install from `main` to use `watch`, `shift`, `verify`, `export --v3`, and `[lerobot]`.
+> PyPI currently hosts `v0.4.1`; once `v0.5.0` ships after the 2-hour physical soak test, the PyPI wheel will bundle prebuilt frontend assets. Until then, **headless CLI commands** install directly from `main` via `pip install git+...` (no Node.js required), while the **browser workstation UI** (`watch` / `serve`) requires a source clone plus a one-time frontend build (`robocollect/_frontend_dist/` is gitignored and built at release time).
 
 ### 1. Companion Watch (keep your existing recorder, 100% read-only)
 
+**Headless terminal monitor (no Node.js required):**
+
 ```bash
-pip install "robocollect-station[web] @ git+https://github.com/MAHONGHAO1/RoboCollect-Station.git"
-# Use [web,formats] if watching per-episode HDF5 directories
+pip install "robocollect-station @ git+https://github.com/MAHONGHAO1/RoboCollect-Station.git"
+# Use robocollect-station[formats] if watching per-episode HDF5 directories
+robocollect watch ./path/to/your_dataset --headless
+```
+
+**Live browser dashboard (traffic-light banner + 8×8 desk heatmap + frame previews):**
+
+```bash
+git clone https://github.com/MAHONGHAO1/RoboCollect-Station.git
+cd RoboCollect-Station
+pip install -e ".[web]"   # Use ".[web,formats]" for per-episode HDF5 directories
+cd frontend && npm ci && npm run build && cd ..
+python scripts/sync_frontend_dist.py
 robocollect watch ./path/to/your_dataset
 ```
 
@@ -38,13 +51,13 @@ All QC ledgers and coverage state live outside your dataset under `~/.cache/robo
 ### 2. Crash-Safe Capture & Verified v3.0 Export
 
 ```bash
-# Install station UI + USB cameras + official LeRobot adapter/loader support (from main)
-pip install "robocollect-station[web,camera,lerobot] @ git+https://github.com/MAHONGHAO1/RoboCollect-Station.git"
+# In the cloned repo above, add USB camera & official LeRobot extras
+pip install -e ".[web,camera,lerobot]"
 
 # Start workstation UI (default port 8764; Web hotkeys Space / ← / Enter work cross-platform)
 robocollect serve --output-dir ./shift_run
 
-# Or run continuous CLI shift capture with writer pre-warm (CLI TTY hotkeys currently bind on Windows)
+# Or run continuous CLI shift capture (no frontend build needed; CLI TTY hotkeys currently bind on Windows)
 robocollect shift --output-dir ./shift_run --task "pick_cup"
 
 # Verify invariants and export filtered LeRobotDataset v3.0
@@ -55,7 +68,7 @@ robocollect export ./shift_run -o ./shift_v3 --v3 --exclude-red --json
 <details>
 <summary>Optional dependency extras (local editable install)</summary>
 
-Core CLI depends only on `numpy`, `pyarrow`, `av`, `pillow`, and `psutil` (zero runtime dependency on `RoboData`). From a local checkout:
+Core CLI depends only on `numpy`, `pyarrow`, `av`, `pillow`, and `psutil` (zero runtime dependency on `RoboData`). From a local checkout (for browser UI extras `[web]`, run `cd frontend && npm ci && npm run build && cd .. && python scripts/sync_frontend_dist.py` once):
 
 ```bash
 pip install -e .                      # Core CLI: record / verify / export / bench / verify-chaos

@@ -5,11 +5,13 @@ import { App } from '../App';
 import { cockpitApi } from '../cockpit/api';
 import { StaticEdgeSimulator } from '../demo/StaticEdgeSimulator';
 import { announceEpisodeQC, playTrafficChime, speakFeedback } from './audioFeedback';
+import { CoverageHeatmapCard } from './CoverageHeatmapCard';
 import {
   getHeatmapCellVisual,
   getHeatmapLegendStops,
   getTrafficLightPalette,
 } from './heatmapPalette';
+import { TrafficLightHero } from './TrafficLightHero';
 import type { CoverageSnapshot, EpisodeQCReport, WatchSnapshot } from './types';
 import { stationApi } from './watchApi';
 
@@ -283,6 +285,14 @@ describe('StationWorkstation, WatchWorkstation, stationApi, and Audio Feedback',
 
       const stops = getHeatmapLegendStops(theme);
       expect(stops).toHaveLength(5);
+      const canvasBg = theme === 'dark' ? '#0b0d10' : '#eef1f5';
+      for (let c = 1; c <= 100; c += 1) {
+        const cell = getHeatmapCellVisual(c, 100, theme, false);
+        const bg = chroma(cell.background);
+        const composited = chroma.mix(canvasBg, bg.alpha(1), bg.alpha(), 'rgb');
+        expect(chroma.contrast(composited, cell.color)).toBeGreaterThanOrEqual(4.5);
+      }
+
       const panelBg = theme === 'dark' ? '#111419' : '#f8f9fb';
       for (const light of ['green', 'yellow', 'red'] as const) {
         const pal = getTrafficLightPalette(light, theme);
@@ -297,5 +307,57 @@ describe('StationWorkstation, WatchWorkstation, stationApi, and Audio Feedback',
         expect(chroma.contrast(blended, pal.ink)).toBeGreaterThanOrEqual(4.5);
       }
     }
+  });
+
+  it('sanitizes Infinity/NaN heatmap cells and clears overrideReason after hotkey dismissal', () => {
+    const weirdGrid = Array.from({ length: 8 }, () => Array<number>(8).fill(0));
+    weirdGrid[0][0] = Number.POSITIVE_INFINITY;
+    weirdGrid[1][1] = Number.NaN;
+    render(
+      <CoverageHeatmapCard
+        lang="en"
+        theme="dark"
+        coverage={{ ...SAMPLE_COV, grid: weirdGrid, cold_cell: [1, 1] }}
+        deskBounds={null}
+        busy={false}
+        onCalibrateCorners={() => {}}
+        onResetCoverage={() => {}}
+      />,
+    );
+    expect(screen.queryByText('Infinity')).not.toBeInTheDocument();
+    expect(screen.getByText('★')).toBeInTheDocument();
+
+    const { rerender } = render(
+      <TrafficLightHero
+        lang="en"
+        theme="dark"
+        report={RED_REPORT}
+        reviewPending
+        busy={false}
+      />,
+    );
+    const input = screen.getByTestId('review-override-reason') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'stale_hotkey_note' } });
+    expect(input.value).toBe('stale_hotkey_note');
+
+    rerender(
+      <TrafficLightHero
+        lang="en"
+        theme="dark"
+        report={GREEN_REPORT}
+        reviewPending={false}
+        busy={false}
+      />,
+    );
+    rerender(
+      <TrafficLightHero
+        lang="en"
+        theme="dark"
+        report={{ ...RED_REPORT, episode_index: 7 }}
+        reviewPending
+        busy={false}
+      />,
+    );
+    expect((screen.getByTestId('review-override-reason') as HTMLInputElement).value).toBe('');
   });
 });
